@@ -592,7 +592,7 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
     <img id="tPhotoPreview" class="photo-preview" hidden>
     <input type="file" id="tPhotoFile" accept="image/*" capture="environment" hidden>
   </div>
-  <div class="hint">照片上传到 GitHub 仓库的 uploads/ 目录并公开，另一台设备打开同一条记录会显示缩略图。</div>
+  <div class="hint">照片上传到当前配置的 GitHub 仓库 uploads/ 目录。私有仓库中的照片仅能由有权限且已配置 Token 的设备查看。</div>
   <div class="field"><label>备注（可选）</label><textarea id="tNote" rows="2" placeholder="补充说明..."></textarea></div>
   <div class="modal-actions"><button class="btn-ghost" id="tCancel">取消</button><button class="btn-primary" id="tSave">保存</button></div>
 </div></div>
@@ -622,12 +622,12 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
 
 <div class="modal hidden" id="syncModal"><div class="modal-box">
   <h3>GitHub 云同步与照片上传</h3>
-  <div class="hint">文字数据保存到仓库的 data/notebook.json，照片保存到 uploads/。仓库需为 Public，Token 需 Contents 读写权限。Token 只保存在本机浏览器。</div>
+  <div class="hint">文字数据保存到仓库的 data/notebook.json，照片保存到 uploads/。支持公开或私有仓库；Token 需要该仓库的 Contents 读写权限。Token 保存在此浏览器中，每台设备都要单独配置。请勿在不信任的设备上保存。</div>
   <div class="field"><label>GitHub 用户名 / 组织</label><input type="text" id="ghOwner" placeholder="例如：yourname"></div>
   <div class="field"><label>仓库名</label><input type="text" id="ghRepo" placeholder="例如：nongru-notebook"></div>
   <div class="field-row"><div class="field"><label>分支</label><input type="text" id="ghBranch" value="main"></div><div class="field"><label>照片目录</label><input type="text" id="ghDir" value="uploads"></div></div>
   <div class="field"><label>文字数据文件路径</label><input type="text" id="ghDataPath" value="data/notebook.json"></div>
-  <div class="field"><label>Fine-grained Token（Contents: Read and write）</label><input type="text" id="ghToken" placeholder="粘贴 token"></div>
+  <div class="field"><label>Fine-grained Token（Contents: Read and write）</label><input type="password" id="ghToken" autocomplete="off" placeholder="粘贴 token"></div>
   <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
     <button class="card-op green" id="btnSaveGithub">保存 GitHub 配置</button>
     <button class="card-op" id="btnTestGithub">测试上传照片</button>
@@ -664,6 +664,7 @@ var editingTaskId=null,editingRuleId=null,editingNoteId=null;
 var tempDays=ALL_DAYS.slice();
 var audioCtx=null;
 var uploadingPhoto=false;
+var githubPhotoCache={};
 var currentSearchResults=[];
 
 function $(id){return document.getElementById(id);}
@@ -738,6 +739,53 @@ var pushTimer=null;function scheduleSync(){if(!ghReady())return;clearTimeout(pus
 
 /* 照片上传 */
 function ghPath(fileName){var dir=(ghCfg.dir||'uploads').replace(/^\/+|\/+$/g,'');return dir?dir+'/'+fileName:fileName;}
+function githubPhotoPath(ref){
+  if(!ghReady())return null;
+  var url;try{url=new URL(ref);}catch(e){return null;}
+  if(url.hostname!=='raw.githubusercontent.com')return null;
+  var parts=url.pathname.split('/').filter(Boolean).map(function(part){try{return decodeURIComponent(part);}catch(e){return part;}});
+  if(parts.length<4||parts[0].toLowerCase()!==ghCfg.owner.toLowerCase()||parts[1].toLowerCase()!==ghCfg.repo.toLowerCase())return null;
+  var branchParts=(ghCfg.branch||'main').split('/');
+  for(var i=0;i<branchParts.length;i++)if(parts[i+2]!==branchParts[i])return null;
+  var path=parts.slice(2+branchParts.length).join('/');
+  return path?path:null;
+}
+function githubImageMime(path){
+  var ext=path.split('.').pop().toLowerCase();
+  var types={avif:'image/avif',bmp:'image/bmp',gif:'image/gif',jpeg:'image/jpeg',jpg:'image/jpeg',png:'image/png',svg:'image/svg+xml',webp:'image/webp'};
+  return types[ext]||'image/jpeg';
+}
+function loadGithubPhoto(ref,path){
+  if(!githubPhotoCache[ref]){
+    githubPhotoCache[ref]=ghFetch('GET',path,null,'ref='+encodeURIComponent(ghCfg.branch||'main')).then(function(data){
+      if(data.encoding!=='base64'||!data.content)throw new Error('GitHub 未返回可读取的图片内容');
+      return 'data:'+githubImageMime(path)+';base64,'+data.content.replace(/\s/g,'');
+    }).catch(function(err){delete githubPhotoCache[ref];throw err;});
+  }
+  return githubPhotoCache[ref];
+}
+function setPhotoImage(img,ref,onError){
+  if(!img||!ref)return;
+  img.dataset.photoRef=ref;
+  var path=githubPhotoPath(ref);
+  if(!path){img.src=ref;return;}
+  img.removeAttribute('src');
+  loadGithubPhoto(ref,path).then(function(src){
+    if(!img.isConnected||img.dataset.photoRef!==ref)return;
+    img.src=src;
+    var link=img.closest('a');
+    if(link)link.href=src;
+  }).catch(function(err){
+    if(!img.isConnected||img.dataset.photoRef!==ref)return;
+    if(onError){onError(err);return;}
+    var error=document.createElement('span');
+    error.className='pill over';
+    error.textContent='照片加载失败：'+err.message;
+    var link=img.closest('a');
+    if(link){link.removeAttribute('href');link.style.pointerEvents='none';}
+    img.replaceWith(error);
+  });
+}
 function compressImage(file,callback){var reader=new FileReader();reader.onload=function(){var img=new Image();img.onload=function(){var maxW=1280,maxH=1280;var w=img.width,h=img.height;if(w>maxW||h>maxH){var r=Math.min(maxW/w,maxH/h);w=Math.round(w*r);h=Math.round(h*r);}var canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;var ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,w,h);var quality=0.78,dataUrl=canvas.toDataURL('image/jpeg',quality);while(dataUrl.length>900000&&quality>0.4){quality-=0.08;dataUrl=canvas.toDataURL('image/jpeg',quality);}callback(dataUrl);};img.onerror=function(){callback(reader.result);};img.src=reader.result;};reader.readAsDataURL(file);}
 function uploadPhotoToGitHub(file,onDone,onErr){
   if(!ghReady()){onErr(new Error('请先在 ⋯ 里填写并保存 GitHub 配置'));return;}
@@ -748,7 +796,7 @@ function uploadPhotoToGitHub(file,onDone,onErr){
     ghFetch('PUT',path,{message:'上传照片 '+fileName,content:base64,branch:ghCfg.branch||'main'}).then(function(data){uploadingPhoto=false;var downloadUrl=(data.content&&data.content.download_url)||'';if(!downloadUrl){var b=ghCfg.branch||'main';downloadUrl='https://raw.githubusercontent.com/'+ghCfg.owner+'/'+ghCfg.repo+'/'+b+'/'+path;}onDone(downloadUrl);}).catch(function(err){uploadingPhoto=false;onErr(err);});
   });
 }
-function updateTaskPhotoPreview(){var ref=$('tPhotoRef').value.trim();var img=$('tPhotoPreview');var st=$('tPhotoStatus');if(isUrl(ref)){img.src=ref;img.hidden=false;if(st)st.textContent='已填写图片链接';}else{img.hidden=true;img.removeAttribute('src');if(st)st.textContent=ref?'已填写文本位置':'未上传';}}
+function updateTaskPhotoPreview(){var ref=$('tPhotoRef').value.trim();var img=$('tPhotoPreview');var st=$('tPhotoStatus');if(isUrl(ref)){img.hidden=false;img.removeAttribute('src');if(st)st.textContent='正在加载图片…';setPhotoImage(img,ref,function(err){if(st)st.textContent='照片加载失败：'+err.message;});if(st&&!githubPhotoPath(ref))st.textContent='已填写图片链接';}else{img.hidden=true;img.removeAttribute('src');img.dataset.photoRef='';if(st)st.textContent=ref?'已填写文本位置':'未上传';}}
 function handleTaskPhotoFile(file){if(!file)return;var st=$('tPhotoStatus');if(st)st.textContent='正在压缩并上传…';uploadPhotoToGitHub(file,function(url){$('tPhotoRef').value=url;updateTaskPhotoPreview();if(st)st.textContent='上传成功，链接已填入';pushAlert('📷 照片上传成功','图片链接已填入，保存待办后另一台设备即可看到。','info');},function(err){if(st)st.textContent='上传失败';alert('照片上传失败：'+err.message);});}
 
 /* 全局搜索 */
@@ -918,7 +966,7 @@ function buildRecordCard(rec){
   var over=isOverdue(rec);
   var sp=rec.status==='done'?'<span class="pill done">已处理</span>':rec.status==='doing'?(over?'<span class="pill over">进行中 · 已超时</span>':'<span class="pill doing">进行中</span>'):(over?'<span class="pill over">待处理 · 已超时</span>':'<span class="pill pending">待处理</span>');
   var h='';h+='<div class="card-title">'+esc(rec.content)+'</div>';h+='<div class="card-row"><span class="card-label">记录时间</span><span class="card-val">'+esc(fmtDateTime(rec.recordTime))+'</span></div>';h+='<div class="card-row"><span class="card-label">班次</span><span class="card-val"><span class="pill shift">'+esc(rec.shift)+'</span></span></div>';h+='<div class="card-row"><span class="card-label">处理状态</span><span class="card-val">'+sp+'</span></div>';
-  if(rec.photoRef){if(isUrl(rec.photoRef)){h+='<div class="card-row"><span class="card-label">现场照片</span><span class="card-val"><a href="'+esc(rec.photoRef)+'" target="_blank" rel="noopener"><img class="card-img" src="'+esc(rec.photoRef)+'" loading="lazy" alt="现场照片"></a></span></div>';}else{h+='<div class="card-row"><span class="card-label">照片位置</span><span class="card-val"><span class="pill photo">📷 '+esc(rec.photoRef)+'</span></span></div>';}}
+  if(rec.photoRef){if(isUrl(rec.photoRef)){var privatePhoto=!!githubPhotoPath(rec.photoRef);h+='<div class="card-row"><span class="card-label">现场照片</span><span class="card-val"><a href="'+(privatePhoto?'':esc(rec.photoRef))+'" target="_blank" rel="noopener"><img class="card-img" src="'+(privatePhoto?'':esc(rec.photoRef))+'" loading="lazy" alt="现场照片"></a></span></div>';}else{h+='<div class="card-row"><span class="card-label">照片位置</span><span class="card-val"><span class="pill photo">📷 '+esc(rec.photoRef)+'</span></span></div>';}}
   if(rec.remindAt)h+='<div class="card-row"><span class="card-label">提醒时间</span><span class="card-val"><span class="pill remind">⏰ '+esc(fmtDateTime(rec.remindAt))+'</span></span></div>';
   if(rec.dueAt)h+='<div class="card-row"><span class="card-label">截止时间</span><span class="card-val">'+esc(fmtDateTime(rec.dueAt))+'</span></div>';
   if(rec.note)h+='<div class="card-note">'+esc(rec.note)+'</div>';
@@ -928,6 +976,8 @@ function buildRecordCard(rec){
   if(rec.status!=='pending')h+='<button class="card-op orange" data-act="pending">待处理</button>';
   h+='<button class="card-op" data-act="edit">编辑</button><button class="card-op red" data-act="del">删除</button></div>';
   card.innerHTML=h;
+  var photo=card.querySelector('.card-img');
+  if(photo)setPhotoImage(photo,rec.photoRef);
   card.addEventListener('click',function(e){var btn=e.target.closest('[data-act]');if(!btn){openTaskModal(rec.id);return;}e.stopPropagation();var act=btn.dataset.act;if(act==='done')toggleRecordStatus(rec.id,'done');else if(act==='doing')toggleRecordStatus(rec.id,'doing');else if(act==='pending')toggleRecordStatus(rec.id,'pending');else if(act==='edit')openTaskModal(rec.id);else if(act==='del')deleteRecord(rec.id);});
   return card;
 }
