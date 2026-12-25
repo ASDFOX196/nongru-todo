@@ -296,6 +296,8 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
 .card-op:active{transform:scale(.97)}
 .card-op.blue{background:#e8f0ff;color:#1d4ed8;border-color:#d6e4ff}
 .card-op.blue:hover{background:#dbe8ff}
+.card-op.orange{background:#fff7e6;color:#b45309;border-color:#fde8b8}
+.card-op.orange:hover{background:#ffedcc}
 .card-op.green{background:#e8f9f1;color:#047857;border-color:#c8eedb}
 .card-op.green:hover{background:#d7f4e6}
 .card-op.red{background:#feecec;color:#b91c1c;border-color:#fecaca}
@@ -923,7 +925,7 @@ function buildRecordCard(rec){
   h+='<div class="card-ops">';
   if(rec.status!=='doing')h+='<button class="card-op blue" data-act="doing">进行中</button>';
   if(rec.status!=='done')h+='<button class="card-op green" data-act="done">已处理</button>';
-  if(rec.status!=='pending')h+='<button class="card-op" data-act="pending">待处理</button>';
+  if(rec.status!=='pending')h+='<button class="card-op orange" data-act="pending">待处理</button>';
   h+='<button class="card-op" data-act="edit">编辑</button><button class="card-op red" data-act="del">删除</button></div>';
   card.innerHTML=h;
   card.addEventListener('click',function(e){var btn=e.target.closest('[data-act]');if(!btn){openTaskModal(rec.id);return;}e.stopPropagation();var act=btn.dataset.act;if(act==='done')toggleRecordStatus(rec.id,'done');else if(act==='doing')toggleRecordStatus(rec.id,'doing');else if(act==='pending')toggleRecordStatus(rec.id,'pending');else if(act==='edit')openTaskModal(rec.id);else if(act==='del')deleteRecord(rec.id);});
