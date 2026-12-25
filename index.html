@@ -681,7 +681,9 @@ function nowLocalDateStr(){var d=new Date();return d.getFullYear()+'-'+pad(d.get
 function isUrl(s){return /^https?:\/\//i.test(s||'');}
 function statusLabel(st){return st==='done'?'已处理':st==='doing'?'进行中':'待处理';}
 
-function defaultRules(){var rules=[];['离心班','出库班','早保班','胶清班'].forEach(function(team){rules.push({id:uid(),name:team+' 每日待处理提醒',team:team,type:'daily',times:['08:30'],days:ALL_DAYS.slice(),date:'',onceAt:null,fired:false,enabled:true,onlyPending:true,overHours:4,checkTime:'18:00',lastFired:{},updatedAt:Date.now()});rules.push({id:uid(),name:team+' 待处理超时提醒',team:team,type:'overdue',times:['18:00'],days:ALL_DAYS.slice(),date:'',onceAt:null,fired:false,enabled:true,onlyPending:true,overHours:4,checkTime:'18:00',lastFired:{},updatedAt:Date.now()});});return rules;}
+function defaultTeamRule(team,type){var daily=type==='daily';return {id:uid(),name:team+(daily?' 每日待处理提醒':' 待处理超时提醒'),team:team,type:type,times:[daily?'08:30':'18:00'],days:ALL_DAYS.slice(),date:'',onceAt:null,fired:false,enabled:true,onlyPending:true,overHours:4,checkTime:'18:00',lastFired:{},updatedAt:Date.now()};}
+function defaultRules(){var rules=[];['离心班','出库班','早保班','胶清班','外围'].forEach(function(team){rules.push(defaultTeamRule(team,'daily'));rules.push(defaultTeamRule(team,'overdue'));});return rules;}
+function ensurePeripheralRules(){var added=false;['daily','overdue'].forEach(function(type){if(!state.rules.some(function(rule){return rule.team==='外围'&&rule.type===type;})){state.rules.push(defaultTeamRule('外围',type));added=true;}});return added;}
 function seedData(){var now=Date.now();state.records=[{id:uid(),team:'离心班',content:'8号离心机运行中振动偏大，停机检查发现轴承润滑不足，需安排更换润滑脂并复查振动值。',recordTime:now,shift:'早班',status:'pending',remindAt:null,dueAt:null,photoRef:'',note:'',notified:{remind:false,due:false},createdAt:now,doneAt:null,updatedAt:now},{id:uid(),team:'离心班',content:'离心二车间在做保养，昨天（12月22日）就开始了，今天需确认保养进度和恢复运行时间。',recordTime:now-86400000,shift:'早班',status:'pending',remindAt:null,dueAt:null,photoRef:'',note:'',notified:{remind:false,due:false},createdAt:now-86400000,doneAt:null,updatedAt:now-86400000}];state.notes=[{id:uid(),title:'离心机开机检查要点',team:'离心班',content:'1. 检查油位、轴承润滑情况；\n2. 确认转鼓无异常振动；\n3. 检查密封件和进出料管路；\n4. 空载试运行 2 分钟，确认无异响后再进料。',createdAt:now,updatedAt:now}];state.rules=defaultRules();state.tombstones={};state.localUpdatedAt=now;}
 
 function normalizeItems(){
@@ -1106,7 +1108,7 @@ function bindEvents(){
   window.addEventListener('online',function(){if(ghReady())cloudPull(true).catch(function(){});});
 }
 
-function init(){load();loadGithubCfg();bindEvents();renderSidebar();renderContent();updateSyncStatus();checkReminders();setInterval(checkReminders,15000);setInterval(function(){if(!document.hidden&&ghReady()&&!syncState.busy)cloudPull(true).catch(function(){});},300000);if(ghReady())setTimeout(function(){cloudPull(true).catch(function(){});},800);}
+function init(){load();loadGithubCfg();if(ensurePeripheralRules())markChanged();bindEvents();renderSidebar();renderContent();updateSyncStatus();checkReminders();setInterval(checkReminders,15000);setInterval(function(){if(!document.hidden&&ghReady()&&!syncState.busy)cloudPull(true).catch(function(){});},300000);if(ghReady())setTimeout(function(){cloudPull(true).catch(function(){});},800);}
 init();
 })();
 </script>
