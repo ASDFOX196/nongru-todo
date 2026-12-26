@@ -1,0 +1,20 @@
+{
+  "name": "nongru-todo-push-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create nongru-todo-push",
+    "db:migrate:local": "wrangler d1 migrations apply nongru-todo-push --local",
+    "db:migrate:remote": "wrangler d1 migrations apply nongru-todo-push --remote",
+    "generate-keys": "node scripts/generate-vapid-keys.mjs",
+    "check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "2.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}
