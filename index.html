@@ -6,6 +6,10 @@
 <meta name="theme-color" content="#6366f1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="车间记事本">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-180.png">
 <title>浓乳车间记事本</title>
 <style>
 :root{
@@ -636,6 +640,17 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
     <button class="card-op" id="sPull">从 GitHub 拉取合并</button>
     <button class="card-op" id="sPush">上传到 GitHub</button>
   </div>
+  <div class="side-group-title">手机后台推送</div>
+  <div class="hint">配置 Cloudflare 推送服务后，即使网页关闭也可提醒。后台只保存设备订阅和提醒时间，不接收待办内容。iPhone/iPad 需要先将网页添加到主屏幕。</div>
+  <div class="field"><label>Cloudflare Worker 网址</label><input type="url" id="pushWorkerUrl" placeholder="https://你的服务名.workers.dev"></div>
+  <div class="field"><label>推送后台密钥</label><input type="password" id="pushApiToken" autocomplete="off" placeholder="粘贴 Worker 的 API 密钥"></div>
+  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+    <button class="card-op green" id="btnSavePushConfig">保存推送设置</button>
+    <button class="card-op blue" id="btnEnablePush">启用此设备推送</button>
+    <button class="card-op" id="btnTestPush">发送测试提醒</button>
+    <button class="card-op red" id="btnDisablePush">关闭此设备推送</button>
+  </div>
+  <div id="pushStatus" class="hint" aria-live="polite">尚未配置推送服务</div>
   <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
     <button class="card-op" id="btnExport">导出 JSON</button>
     <button class="card-op" id="btnImport">导入 JSON</button>
@@ -652,6 +667,7 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
 var STORE_KEY='nongru_notebook_v11';
 var OLD_KEYS=['nongru_notebook_v10','nongru_notebook_v9','nongru_notebook_v8','nongru_notebook_v7','nongru_notebook_v6','nongru_notebook_v5','nongru_notebook_v4'];
 var GH_KEY='nongru_github_cfg_v2';
+var PUSH_KEY='nongru_push_cfg_v1';
 var TEAMS=['离心班','早保班','胶清班','出库班','外围'];
 var DEFAULT_TEAM='离心班';
 var ALL_DAYS=[1,2,3,4,5,6,0];
@@ -659,12 +675,14 @@ var DAY_NAMES={1:'周一',2:'周二',3:'周三',4:'周四',5:'周五',6:'周六'
 
 var state={activeSection:'离心班',activeTab:'cards',records:[],notes:[],rules:[],tombstones:{},localUpdatedAt:Date.now(),collapsed:{pending:false,doing:false,done:true},calMonth:new Date().getMonth(),calYear:new Date().getFullYear(),calSelDate:null,searchText:'',highlightRecordId:null,highlightNoteId:null};
 var ghCfg={owner:'',repo:'',branch:'main',dir:'uploads',dataPath:'data/notebook.json',token:''};
+var pushCfg={url:'',token:''};
 var syncState={busy:false,dirty:false,lastSyncAt:0};
 var editingTaskId=null,editingRuleId=null,editingNoteId=null;
 var tempDays=ALL_DAYS.slice();
 var audioCtx=null;
 var uploadingPhoto=false;
 var githubPhotoCache={};
+var pushRegistration=null,pushTimer=null;
 var currentSearchResults=[];
 
 function $(id){return document.getElementById(id);}
@@ -697,8 +715,11 @@ function load(){var raw=null;try{raw=localStorage.getItem(STORE_KEY);}catch(e){}
 function loadGithubCfg(){try{var d=JSON.parse(localStorage.getItem(GH_KEY)||'{}');if(d.owner)ghCfg.owner=d.owner;if(d.repo)ghCfg.repo=d.repo;if(d.branch)ghCfg.branch=d.branch;if(d.dir)ghCfg.dir=d.dir;if(d.dataPath)ghCfg.dataPath=d.dataPath;if(d.token)ghCfg.token=d.token;}catch(e){}}
 function saveGithubCfg(){try{localStorage.setItem(GH_KEY,JSON.stringify(ghCfg));}catch(e){}}
 function ghReady(){return !!(ghCfg.owner&&ghCfg.repo&&ghCfg.token);}
+function loadPushCfg(){try{var d=JSON.parse(localStorage.getItem(PUSH_KEY)||'{}');if(d.url)pushCfg.url=d.url;if(d.token)pushCfg.token=d.token;}catch(e){}}
+function savePushCfg(){try{localStorage.setItem(PUSH_KEY,JSON.stringify(pushCfg));}catch(e){throw new Error('浏览器无法保存推送设置');}}
+function pushReady(){return !!(pushCfg.url&&pushCfg.token);}
 
-function markChanged(){state.localUpdatedAt=Date.now();save();updateSyncStatus('待同步...');scheduleSync();}
+function markChanged(){state.localUpdatedAt=Date.now();save();updateSyncStatus('待同步...');scheduleSync();schedulePushSync();}
 function updateSyncStatus(txt){var el=$('syncStatus');if(!el)return;if(!ghReady()){el.textContent='未配置GitHub同步';return;}if(txt){el.textContent=txt;return;}if(syncState.busy){el.textContent='同步中...';return;}if(syncState.lastSyncAt)el.textContent='已同步 '+hmNow();else el.textContent='GitHub已连接';}
 
 function b64EncodeUnicode(str){return btoa(unescape(encodeURIComponent(str)));}
@@ -712,9 +733,137 @@ function ghFetch(method,path,body,query){
 function ghGetData(){var path=ghCfg.dataPath||'data/notebook.json';return ghFetch('GET',path,null,'ref='+encodeURIComponent(ghCfg.branch||'main')).then(function(data){var txt=b64DecodeUnicode(data.content||'');if(!txt)throw new Error('云端数据为空');return {json:JSON.parse(txt),sha:data.sha};}).catch(function(err){if(err.status===404)return {json:null,sha:null};throw err;});}
 function ghPutData(obj,sha){var path=ghCfg.dataPath||'data/notebook.json';var b64=b64EncodeUnicode(JSON.stringify(obj));var body={message:'同步浓乳车间记事本数据',content:b64,branch:ghCfg.branch||'main'};if(sha)body.sha=sha;return ghFetch('PUT',path,body);}
 
+function setPushStatus(message){var el=$('pushStatus');if(el)el.textContent=message;}
+function pushRequest(path,method,body,authorized){
+  if(!pushCfg.url)return Promise.reject(new Error('请先填写 Cloudflare Worker 网址'));
+  var headers={'Accept':'application/json'};
+  if(body)headers['Content-Type']='application/json';
+  if(authorized){
+    if(!pushCfg.token)return Promise.reject(new Error('请先填写推送后台密钥'));
+    headers.Authorization='Bearer '+pushCfg.token;
+  }
+  return fetch(pushCfg.url.replace(/\/+$/,'')+path,{method:method,headers:headers,body:body?JSON.stringify(body):undefined,cache:'no-store',credentials:'omit'}).then(function(response){
+    return response.json().catch(function(){return null;}).then(function(data){
+      if(!response.ok){var err=new Error((data&&data.error)||('HTTP '+response.status));err.status=response.status;throw err;}
+      return data;
+    });
+  });
+}
+function savePushConfigFromForm(){
+  var rawUrl=$('pushWorkerUrl').value.trim(),token=$('pushApiToken').value.trim();
+  if(!rawUrl||!token){alert('请填写 Worker 网址和推送后台密钥');return;}
+  var url;try{url=new URL(rawUrl);}catch(e){alert('Worker 网址格式不正确');return;}
+  if(url.protocol!=='https:'||url.pathname!=='/'||url.search||url.hash){alert('请输入完整的 HTTPS Worker 根网址，不要添加路径或参数');return;}
+  pushCfg.url=url.origin;pushCfg.token=token;
+  try{savePushCfg();}catch(e){alert(e.message);return;}
+  setPushStatus('推送设置已保存；正在同步未来提醒…');
+  schedulePushSync();
+}
+function isIosDevice(){return /iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);}
+function isStandaloneApp(){return (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;}
+function urlBase64ToUint8Array(value){
+  var padding='='.repeat((4-value.length%4)%4),raw=atob((value+padding).replace(/-/g,'+').replace(/_/g,'/')),out=new Uint8Array(raw.length);
+  for(var i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
+  return out;
+}
+function enableWebPush(){
+  if(!pushReady()){alert('请先填写并保存 Worker 网址和推送后台密钥');return;}
+  if(!window.isSecureContext||!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){alert('此浏览器不支持后台推送，请使用 HTTPS 下的最新版 Chrome 或 Safari。');return;}
+  if(isIosDevice()&&!isStandaloneApp()){alert('iPhone/iPad 请先在 Safari 点“分享”→“添加到主屏幕”，从主屏幕图标打开后再启用推送。');return;}
+  var permission=Notification.permission==='granted'?Promise.resolve('granted'):Notification.requestPermission();
+  permission.then(function(result){
+    if(result!=='granted')throw new Error('浏览器通知权限未允许');
+    return navigator.serviceWorker.register('./sw.js').then(function(reg){pushRegistration=reg;return pushRequest('/api/config','GET',null,false).then(function(config){if(!config.vapidPublicKey)throw new Error('推送服务器没有返回 VAPID 公钥');return reg.pushManager.getSubscription().then(function(subscription){return subscription||reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(config.vapidPublicKey)});});});});
+  }).then(function(subscription){
+    return pushRequest('/api/subscribe','POST',subscription.toJSON(),true);
+  }).then(function(){
+    setPushStatus('此设备已启用后台推送；正在登记提醒时间…');
+    schedulePushSync();
+  }).catch(function(error){setPushStatus('启用失败：'+error.message);alert('启用后台推送失败：'+error.message);});
+}
+function disableWebPush(){
+  if(!('serviceWorker' in navigator)){setPushStatus('此浏览器没有 Service Worker');return;}
+  navigator.serviceWorker.getRegistration().then(function(reg){
+    if(!reg)return null;
+    pushRegistration=reg;
+    return reg.pushManager.getSubscription().then(function(subscription){
+      if(!subscription)return null;
+      var removeRemote=pushReady()?pushRequest('/api/subscribe','DELETE',{endpoint:subscription.endpoint},true):Promise.resolve();
+      return removeRemote.then(function(){return subscription.unsubscribe();});
+    });
+  }).then(function(){
+    setPushStatus('此设备的后台推送已关闭。');
+  }).catch(function(error){setPushStatus('关闭失败：'+error.message);alert('关闭推送失败：'+error.message);});
+}
+function sendPushTest(){
+  pushRequest('/api/test','POST',{},true).then(function(result){
+    setPushStatus('测试推送已发出（设备数：'+result.sent+'）；请检查手机通知。');
+  }).catch(function(error){setPushStatus('测试失败：'+error.message);alert('测试推送失败：'+error.message);});
+}
+function pushReminderItems(){
+  var now=Date.now(),items={},endDay=new Date();endDay.setHours(0,0,0,0);
+  function add(id,fireAt){
+    fireAt=Number(fireAt);
+    if(typeof id!=='string'||!Number.isSafeInteger(fireAt)||fireAt<now-5*60*1000||fireAt>now+366*24*60*60*1000)return;
+    items[id]={id:id,fireAt:fireAt};
+  }
+  state.records.forEach(function(rec){
+    if(rec.status==='done')return;
+    if(rec.remindAt&&!rec.notified?.remind)add('record:'+rec.id+':remind',rec.remindAt);
+    if(rec.dueAt&&!rec.notified?.due)add('record:'+rec.id+':due',rec.dueAt);
+  });
+  state.rules.forEach(function(rule){
+    if(rule.type==='once'){
+      if(rule.fired)return;
+      var onceAt=rule.onceAt;
+      if(!onceAt&&rule.date&&rule.times&&rule.times[0])onceAt=new Date(rule.date+'T'+rule.times[0]+':00').getTime();
+      if(onceAt)add('rule:'+rule.id+':once',onceAt);
+      return;
+    }
+    if(!rule.enabled)return;
+    var teamRecords=state.records.filter(function(rec){return rec.team===rule.team&&rec.status!=='done';});
+    if(rule.onlyPending!==false&&!teamRecords.length)return;
+    var days=(rule.days&&rule.days.length)?rule.days:ALL_DAYS;
+    var times=rule.type==='daily'?(rule.times||[]):Array.from(new Set([rule.checkTime||'18:00'].concat(rule.times||[])));
+    for(var offset=0;offset<30;offset++){
+      var day=new Date(endDay.getFullYear(),endDay.getMonth(),endDay.getDate()+offset);
+      if(days.indexOf(day.getDay())<0)continue;
+      times.forEach(function(tm){
+        var match=/^([01]\d|2[0-3]):([0-5]\d)$/.exec(tm||'');
+        if(!match)return;
+        var fireAt=new Date(day.getFullYear(),day.getMonth(),day.getDate(),Number(match[1]),Number(match[2])).getTime();
+        if(fireAt<=now)return;
+        if(rule.type==='daily')add('rule:'+rule.id+':'+dateKey(fireAt)+'_'+tm,fireAt);
+        else if(rule.type==='overdue'){
+          var limit=(rule.overHours!=null?rule.overHours:4)*3600000;
+          var overdue=teamRecords.some(function(rec){return fireAt-(rec.recordTime||rec.createdAt||now)>limit;});
+          if(overdue)add('rule:'+rule.id+':'+dateKey(fireAt)+'_'+tm+'_over',fireAt);
+        }
+      });
+    }
+  });
+  return Object.keys(items).map(function(id){return items[id];});
+}
+function syncPushReminders(){
+  if(!pushReady())return Promise.resolve();
+  var items=pushReminderItems();
+  if(items.length>500)return Promise.reject(new Error('提醒超过 500 条，请减少未来排期后重试'));
+  return pushRequest('/api/reminders','POST',{items:items},true).then(function(result){
+    setPushStatus('后台已登记 '+result.scheduled+' 条未来提醒；通知内容不会包含待办正文。');
+    return result;
+  });
+}
+function schedulePushSync(){
+  if(!pushReady())return;
+  clearTimeout(pushTimer);
+  pushTimer=setTimeout(function(){
+    syncPushReminders().catch(function(error){setPushStatus('后台提醒同步失败：'+error.message);});
+  },1200);
+}
+
 function mergeTombstones(a,b){var out={};[a||{},b||{}].forEach(function(obj){Object.keys(obj).forEach(function(k){if(!out[k]||obj[k]>out[k])out[k]=obj[k];});});return out;}
 function mergeById(localArr,remoteArr,type,tombs){var map={};function put(arr){(arr||[]).forEach(function(it){if(!it||!it.id)return;if(tombs[type+':'+it.id])return;var u=it.updatedAt||it.recordTime||it.createdAt||0;var prev=map[it.id];var pu=prev?(prev.updatedAt||prev.recordTime||prev.createdAt||0):-1;if(!prev||u>=pu)map[it.id]=it;});}put(localArr);put(remoteArr);return Object.keys(map).map(function(k){return map[k];});}
-function applyRemote(remote){if(!remote||!Array.isArray(remote.records))throw new Error('云端数据格式不正确');var tombs=mergeTombstones(state.tombstones,remote.tombstones);state.records=mergeById(state.records,remote.records,'record',tombs);state.notes=mergeById(state.notes,remote.notes||[],'note',tombs);state.rules=mergeById(state.rules,remote.rules||[],'rule',tombs);state.tombstones=tombs;state.localUpdatedAt=Math.max(state.localUpdatedAt||0,remote.updatedAt||0);normalizeItems();save();renderSidebar();renderContent();updateSyncStatus();}
+function applyRemote(remote){if(!remote||!Array.isArray(remote.records))throw new Error('云端数据格式不正确');var tombs=mergeTombstones(state.tombstones,remote.tombstones);state.records=mergeById(state.records,remote.records,'record',tombs);state.notes=mergeById(state.notes,remote.notes||[],'note',tombs);state.rules=mergeById(state.rules,remote.rules||[],'rule',tombs);state.tombstones=tombs;state.localUpdatedAt=Math.max(state.localUpdatedAt||0,remote.updatedAt||0);normalizeItems();save();renderSidebar();renderContent();updateSyncStatus();schedulePushSync();}
 function statePayload(){return {records:state.records,notes:state.notes,rules:state.rules,tombstones:state.tombstones,updatedAt:state.localUpdatedAt};}
 
 function cloudPull(silent){
@@ -1042,17 +1191,17 @@ function deleteNote(id){state.tombstones['note:'+id]=Date.now();state.notes=stat
 /* 提醒 */
 function pushAlert(title,msg,cls){var box=$('alerts');var a=document.createElement('div');a.className='alert '+(cls||'');a.innerHTML='<div class="a-main"><div class="a-title">'+esc(title)+'</div><div class="a-msg">'+esc(msg)+'</div></div><button class="a-x">×</button>';a.querySelector('.a-x').addEventListener('click',function(){if(a.parentNode)a.parentNode.removeChild(a);});box.appendChild(a);setTimeout(function(){if(a.parentNode)a.parentNode.removeChild(a);},30000);}
 function beep(urgent){try{if(!audioCtx){var AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;audioCtx=new AC();}if(audioCtx.state==='suspended')audioCtx.resume();var o=audioCtx.createOscillator(),g=audioCtx.createGain();o.connect(g);g.connect(audioCtx.destination);o.type='sine';o.frequency.value=urgent?620:880;g.gain.value=0.08;o.start();g.gain.exponentialRampToValueAtTime(0.0001,audioCtx.currentTime+0.45);o.stop(audioCtx.currentTime+0.5);}catch(e){}}
-function notifyBrowser(title,body){if(!('Notification' in window)||Notification.permission!=='granted')return;try{new Notification(title,{body:body,tag:'nongru-notebook'});}catch(e){}}
+function notifyBrowser(title,body,tag){if(!('Notification' in window)||Notification.permission!=='granted')return;var options={body:'有一条待办提醒，请打开记事本查看。',tag:tag||'nongru-notebook',renotify:false};if(pushRegistration&&pushRegistration.showNotification){pushRegistration.showNotification('记事本提醒',options).catch(function(){});return;}try{new Notification('记事本提醒',options);}catch(e){}}
 function checkReminders(){
   var now=Date.now(),d=new Date(now),hhmm=pad(d.getHours())+':'+pad(d.getMinutes()),today=dateKey(now),dow=d.getDay(),fired=[];
-  state.records.forEach(function(rec){if(rec.status==='done')return;if(!rec.notified)rec.notified={remind:false,due:false};if(rec.remindAt&&now>=rec.remindAt&&!rec.notified.remind){rec.notified.remind=true;fired.push({title:'🔔 待处理提醒',msg:'【'+rec.team+'】'+rec.content+'（提醒时间到）',cls:''});}if(rec.dueAt&&now>=rec.dueAt&&!rec.notified.due){rec.notified.due=true;fired.push({title:'⏰ 超时提醒',msg:'【'+rec.team+'】'+rec.content+'（已超过截止时间）',cls:'over'});}});
+  state.records.forEach(function(rec){if(rec.status==='done')return;if(!rec.notified)rec.notified={remind:false,due:false};if(rec.remindAt&&now>=rec.remindAt&&!rec.notified.remind){rec.notified.remind=true;fired.push({title:'🔔 待处理提醒',msg:'【'+rec.team+'】'+rec.content+'（提醒时间到）',cls:'',tag:'record:'+rec.id+':remind'});}if(rec.dueAt&&now>=rec.dueAt&&!rec.notified.due){rec.notified.due=true;fired.push({title:'⏰ 超时提醒',msg:'【'+rec.team+'】'+rec.content+'（已超过截止时间）',cls:'over',tag:'record:'+rec.id+':due'});}});
   state.rules.forEach(function(rule){
-    if(rule.type==='once'){if(rule.fired)return;var onceTs=rule.onceAt;if(!onceTs&&rule.date&&rule.times&&rule.times[0]){onceTs=new Date(rule.date+'T'+rule.times[0]+':00').getTime();rule.onceAt=onceTs;}if(!onceTs)return;if(now>=onceTs){rule.fired=true;rule.enabled=false;rule.firedAt=now;rule.updatedAt=now;var pc=state.records.filter(function(r){return r.team===rule.team&&r.status!=='done';}).length;fired.push({title:'⏱️ 一次性定时提醒',msg:'【'+rule.team+'】'+rule.name+'（设定 '+fmtDateTime(onceTs)+'）'+(pc?' · 当前未完成 '+pc+' 条':''),cls:'over'});}return;}
+    if(rule.type==='once'){if(rule.fired)return;var onceTs=rule.onceAt;if(!onceTs&&rule.date&&rule.times&&rule.times[0]){onceTs=new Date(rule.date+'T'+rule.times[0]+':00').getTime();rule.onceAt=onceTs;}if(!onceTs)return;if(now>=onceTs){rule.fired=true;rule.enabled=false;rule.firedAt=now;rule.updatedAt=now;var pc=state.records.filter(function(r){return r.team===rule.team&&r.status!=='done';}).length;fired.push({title:'⏱️ 一次性定时提醒',msg:'【'+rule.team+'】'+rule.name+'（设定 '+fmtDateTime(onceTs)+'）'+(pc?' · 当前未完成 '+pc+' 条':''),cls:'over',tag:'rule:'+rule.id+':once'});}return;}
     if(!rule.enabled)return;if(!rule.lastFired)rule.lastFired={};var tp=state.records.filter(function(r){return r.team===rule.team&&r.status!=='done';});
-    if(rule.type==='daily'){if(rule.onlyPending!==false&&!tp.length)return;var times=rule.times||[],dm=(rule.days&&rule.days.length)?rule.days.indexOf(dow)>-1:true;if(!dm)return;times.forEach(function(tm){if(tm!==hhmm)return;var key=today+'_'+tm;if(rule.lastFired[key])return;rule.lastFired[key]=now;fired.push({title:'🔔 '+rule.name,msg:'【'+rule.team+'】每日提醒：当前有 '+tp.length+' 条未完成事项',cls:'info'});});}
-    else if(rule.type==='overdue'){if(rule.onlyPending!==false&&!tp.length)return;var lim=(rule.overHours!=null?rule.overHours:4)*3600000;var ors=tp.filter(function(r){var base=r.recordTime||r.createdAt||now;return now-base>lim;});if(!ors.length)return;var ct=rule.checkTime||'18:00',dm2=(rule.days&&rule.days.length)?rule.days.indexOf(dow)>-1:true;if(!dm2)return;var ts2=rule.times||[],isNow=(ct===hhmm)||(ts2.indexOf(hhmm)>-1);if(isNow){var k3=today+'_'+hhmm+'_over';if(!rule.lastFired[k3]){rule.lastFired[k3]=now;fired.push({title:'⏰ '+rule.name,msg:'【'+rule.team+'】有 '+ors.length+' 条未完成已超过 '+rule.overHours+' 小时',cls:'over'});}}}
+    if(rule.type==='daily'){if(rule.onlyPending!==false&&!tp.length)return;var times=rule.times||[],dm=(rule.days&&rule.days.length)?rule.days.indexOf(dow)>-1:true;if(!dm)return;times.forEach(function(tm){if(tm!==hhmm)return;var key=today+'_'+tm;if(rule.lastFired[key])return;rule.lastFired[key]=now;fired.push({title:'🔔 '+rule.name,msg:'【'+rule.team+'】每日提醒：当前有 '+tp.length+' 条未完成事项',cls:'info',tag:'rule:'+rule.id+':'+today+'_'+tm});});}
+    else if(rule.type==='overdue'){if(rule.onlyPending!==false&&!tp.length)return;var lim=(rule.overHours!=null?rule.overHours:4)*3600000;var ors=tp.filter(function(r){var base=r.recordTime||r.createdAt||now;return now-base>lim;});if(!ors.length)return;var ct=rule.checkTime||'18:00',dm2=(rule.days&&rule.days.length)?rule.days.indexOf(dow)>-1:true;if(!dm2)return;var ts2=rule.times||[],isNow=(ct===hhmm)||(ts2.indexOf(hhmm)>-1);if(isNow){var k3=today+'_'+hhmm+'_over';if(!rule.lastFired[k3]){rule.lastFired[k3]=now;fired.push({title:'⏰ '+rule.name,msg:'【'+rule.team+'】有 '+ors.length+' 条未完成已超过 '+rule.overHours+' 小时',cls:'over',tag:'rule:'+rule.id+':'+today+'_'+hhmm+'_over'});}}}
   });
-  if(fired.length){save();fired.forEach(function(f){pushAlert(f.title,f.msg,f.cls);notifyBrowser(f.title,f.msg);beep(f.cls==='over');});renderContent();renderSidebar();updateSyncStatus();}
+  if(fired.length){save();fired.forEach(function(f){pushAlert(f.title,f.msg,f.cls);notifyBrowser(f.title,f.msg,f.tag);beep(f.cls==='over');});renderContent();renderSidebar();updateSyncStatus();schedulePushSync();}
 }
 
 /* 导出导入 */
@@ -1082,6 +1231,10 @@ function bindEvents(){
   $('btnBell').addEventListener('click',function(){if(!('Notification' in window)){alert('当前浏览器不支持系统通知，页面内横幅提醒仍然有效。');return;}if(Notification.permission==='granted'){pushAlert('🔔 提醒功能正常','浏览器通知已开启。','info');beep(false);return;}Notification.requestPermission().then(function(p){if(p==='granted')pushAlert('🔔 通知已开启','已获得浏览器通知权限。','info');else alert('未授权浏览器通知，仍会显示页面内提醒。');});});
 
   $('btnSync').addEventListener('click',function(){$('ghOwner').value=ghCfg.owner;$('ghRepo').value=ghCfg.repo;$('ghBranch').value=ghCfg.branch||'main';$('ghDir').value=ghCfg.dir||'uploads';$('ghDataPath').value=ghCfg.dataPath||'data/notebook.json';$('ghToken').value=ghCfg.token;$('syncModal').classList.remove('hidden');});
+  $('btnSavePushConfig').addEventListener('click',savePushConfigFromForm);
+  $('btnEnablePush').addEventListener('click',enableWebPush);
+  $('btnTestPush').addEventListener('click',sendPushTest);
+  $('btnDisablePush').addEventListener('click',disableWebPush);
   $('sClose').addEventListener('click',function(){$('syncModal').classList.add('hidden');});
   $('syncModal').addEventListener('click',function(e){if(e.target.id==='syncModal')$('syncModal').classList.add('hidden');});
 
@@ -1103,12 +1256,12 @@ function bindEvents(){
   $('rType').addEventListener('change',updateRuleTypeUI);$('rCancel').addEventListener('click',function(){$('ruleModal').classList.add('hidden');});$('rSave').addEventListener('click',saveRuleModal);$('rDelete').addEventListener('click',deleteRule);$('ruleModal').addEventListener('click',function(e){if(e.target.id==='ruleModal')$('ruleModal').classList.add('hidden');});
   $('nCancel').addEventListener('click',function(){$('noteModal').classList.add('hidden');});$('nSave').addEventListener('click',saveNoteModal);$('noteModal').addEventListener('click',function(e){if(e.target.id==='noteModal')$('noteModal').classList.add('hidden');});
 
-  document.addEventListener('visibilitychange',function(){if(!document.hidden){checkReminders();if(ghReady())cloudPull(true).catch(function(){});}});
-  window.addEventListener('focus',function(){if(ghReady())cloudPull(true).catch(function(){});});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden){checkReminders();schedulePushSync();if(ghReady())cloudPull(true).catch(function(){});}});
+  window.addEventListener('focus',function(){schedulePushSync();if(ghReady())cloudPull(true).catch(function(){});});
   window.addEventListener('online',function(){if(ghReady())cloudPull(true).catch(function(){});});
 }
 
-function init(){load();loadGithubCfg();if(ensurePeripheralRules())markChanged();bindEvents();renderSidebar();renderContent();updateSyncStatus();checkReminders();setInterval(checkReminders,15000);setInterval(function(){if(!document.hidden&&ghReady()&&!syncState.busy)cloudPull(true).catch(function(){});},300000);if(ghReady())setTimeout(function(){cloudPull(true).catch(function(){});},800);}
+function init(){load();loadGithubCfg();loadPushCfg();$('pushWorkerUrl').value=pushCfg.url;$('pushApiToken').value=pushCfg.token;if('serviceWorker' in navigator)navigator.serviceWorker.getRegistration().then(function(reg){if(reg)pushRegistration=reg;}).catch(function(error){setPushStatus('无法读取通知服务状态：'+error.message);});if(ensurePeripheralRules())markChanged();bindEvents();renderSidebar();renderContent();updateSyncStatus();checkReminders();setInterval(checkReminders,15000);setInterval(function(){if(!document.hidden&&ghReady()&&!syncState.busy)cloudPull(true).catch(function(){});},300000);setInterval(schedulePushSync,24*60*60*1000);if(ghReady())setTimeout(function(){cloudPull(true).catch(function(){});},800);if(pushReady()){schedulePushSync();pushRequest('/api/status','GET',null,true).then(function(status){setPushStatus('已连接：'+status.subscriptions+' 台设备，后台待提醒 '+status.pendingReminders+' 条。');}).catch(function(error){setPushStatus('推送后台连接失败：'+error.message);});}}
 init();
 })();
 </script>
