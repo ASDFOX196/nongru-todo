@@ -1,0 +1,18 @@
+name = "nongru-todo-push"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+APP_ORIGIN = "https://asdfox196.github.io"
+VAPID_SUBJECT = "mailto:replace-with-your-email@example.com"
+VAPID_PUBLIC_KEY = "REPLACE_WITH_GENERATED_PUBLIC_KEY"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nongru-todo-push"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["* * * * *"]
