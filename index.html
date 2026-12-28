@@ -546,6 +546,144 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
 }
 </style>
 </head>
+  <!-- ===== 保存后自动上传 GitHub 开始 ===== -->
+<style>
+#autoSyncToast{
+  position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);
+  background:rgba(15,23,42,.92);color:#fff;padding:9px 16px;border-radius:999px;
+  font-size:12.5px;font-weight:700;z-index:9999;opacity:0;pointer-events:none;
+  transition:.25s;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.28);
+}
+#autoSyncToast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+</style>
+<div id="autoSyncToast"></div>
+<script>
+(function(){
+  if(window.__autoSaveGithubPatched) return;
+  window.__autoSaveGithubPatched = true;
+
+  var toastEl = document.getElementById('autoSyncToast');
+  var toastTimer = null;
+  function showToast(msg, ms){
+    if(!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, ms || 2200);
+  }
+
+  var pushTimer = null;
+  var isPushing = false;
+  var currentRetry = false;
+  var ignoreUntil = Date.now() + 2500;
+
+  function findSyncButton(type){
+    if(type === 'push'){
+      var sp = document.getElementById('sPush');
+      if(sp) return sp;
+      var qp = document.getElementById('quickPushBtn');
+      if(qp) return qp;
+    }else{
+      var sl = document.getElementById('sPull');
+      if(sl) return sl;
+      var ql = document.getElementById('quickPullBtn');
+      if(ql) return ql;
+    }
+    var all = document.querySelectorAll('button');
+    for(var i=0;i<all.length;i++){
+      if(all[i].closest && all[i].closest('.fab-quick-sync')) continue;
+      var txt = (all[i].textContent || '').replace(/\s+/g,'');
+      if(type === 'push' && (txt.indexOf('上传到GitHub') > -1 || txt.indexOf('上传到github') > -1)) return all[i];
+      if(type === 'pull' && (txt.indexOf('从GitHub拉取') > -1 || txt.indexOf('拉取合并') > -1)) return all[i];
+    }
+    return null;
+  }
+
+  function triggerAutoPush(fromRetry){
+    if(isPushing) return;
+    var pushBtn = findSyncButton('push');
+    if(!pushBtn){
+      showToast('未找到上传按钮，请点重载页面', 2500);
+      return;
+    }
+    isPushing = true;
+    currentRetry = !!fromRetry;
+    ignoreUntil = Date.now() + 6000;
+    showToast(fromRetry ? '🔄 自动重试上传...' : '☁️ 正在自动上传到 GitHub...');
+    try{ pushBtn.click(); }catch(e){}
+  }
+
+  var origAlert = window.alert;
+  window.alert = function(msg){
+    var text = String(msg || '');
+    if(isPushing || Date.now() < ignoreUntil){
+      if(text.indexOf('拉取失败') > -1){
+        showToast('❌ 自动拉取失败，请检查网络', 3200);
+        isPushing = false;
+        return;
+      }
+      if(text.indexOf('失败') > -1 || text.indexOf('does not match') > -1 || text.indexOf('Conflict') > -1 || text.indexOf('409') > -1){
+        if(!currentRetry){
+          showToast('⚠️ 版本冲突，自动拉取合并后重试...', 3000);
+          var pullBtn = findSyncButton('pull');
+          if(pullBtn){ try{ pullBtn.click(); }catch(e){} }
+          setTimeout(function(){
+            isPushing = false;
+            triggerAutoPush(true);
+          }, 2000);
+        }else{
+          showToast('❌ 自动上传仍失败，请手动点立即刷新或检查网络', 3500);
+          isPushing = false;
+        }
+        return;
+      }
+      if(text.indexOf('成功') > -1 || text.indexOf('已上传') > -1 || text.indexOf('最新') > -1){
+        showToast('✅ 已自动同步到 GitHub', 2000);
+        isPushing = false;
+        return;
+      }
+    }
+    origAlert.apply(window, arguments);
+  };
+
+  function scheduleAutoPush(){
+    if(Date.now() < ignoreUntil || isPushing) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(function(){ triggerAutoPush(false); }, 600);
+  }
+
+  // 只要本机数据保存到 localStorage，就自动上传
+  var origSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(key, value){
+    origSetItem.apply(this, arguments);
+    try{
+      if(typeof key === 'string' && key.indexOf('nongru_') === 0){
+        if(key.indexOf('github_cfg') > -1) return;
+        scheduleAutoPush();
+      }
+    }catch(e){}
+  };
+
+  // 兜底：点保存、切状态、删除等按钮时也触发
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest('button');
+    if(!btn) return;
+    if(btn.closest('.fab-quick-sync')) return;
+    var txt = (btn.textContent || '').replace(/\s+/g,'');
+    if(
+      (txt.indexOf('保存') > -1 && txt.indexOf('配置') === -1 && txt.indexOf('设置') === -1) ||
+      txt.indexOf('已处理') > -1 ||
+      txt.indexOf('进行中') > -1 ||
+      txt.indexOf('待处理') > -1 ||
+      txt.indexOf('删除') > -1 ||
+      txt.indexOf('清空已处理') > -1
+    ){
+      setTimeout(scheduleAutoPush, 300);
+    }
+  }, true);
+})();
+</script>
+<!-- ===== 保存后自动上传 GitHub 结束 ===== -->
 <body>
   <!-- ===== 快捷同步按钮 开始 ===== -->
 <style>
