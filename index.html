@@ -1495,159 +1495,107 @@ function init(){load();loadGithubCfg();loadPushCfg();$('pushWorkerUrl').value=pu
 init();
 })();
 </script>
-<!-- ===== 多照片上传补丁 开始 ===== -->
+<!-- ===== 多照片上传增强版V2 开始 ===== -->
 <style>
 #tPhotoPreview{display:none!important}
-.multi-photo-grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(84px,1fr));
-  gap:8px;
-  margin-top:8px;
+#mp-box-ultimate{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));
+  gap:8px;margin-top:8px;
 }
-.mp-item{
-  position:relative;
-  border-radius:10px;
-  overflow:hidden;
-  border:1px solid #e2e8f0;
-  background:#f8fafc;
+.mp-thumb{
+  position:relative;border-radius:10px;overflow:hidden;
+  border:1px solid #e2e8f0;background:#f8fafc;
 }
-.mp-item img{
-  width:100%;
-  height:84px;
-  object-fit:cover;
-  display:block;
+.mp-thumb a{display:block}
+.mp-thumb img{width:100%;height:84px;object-fit:cover;display:block}
+.mp-thumb button{
+  position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;
+  background:rgba(15,23,42,.75);color:#fff;font-size:14px;line-height:1;
+  display:flex;align-items:center;justify-content:center;padding:0;border:none;
 }
-.mp-item .mp-remove{
-  position:absolute;
-  top:4px;
-  right:4px;
-  width:22px;
-  height:22px;
-  border-radius:50%;
-  background:rgba(15,23,42,.72);
-  color:#fff;
-  font-size:14px;
-  line-height:1;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  padding:0;
-  border:none;
-  cursor:pointer;
+.mp-text-item{
+  font-size:11px;padding:7px 8px;word-break:break-all;background:#f1f5f9;
+  border-radius:10px;color:#475569;border:1px solid #e2e8f0;
 }
-.mp-text{
-  font-size:11px;
-  padding:7px 8px;
-  word-break:break-all;
-  background:#f1f5f9;
-  border-radius:10px;
-  color:#475569;
-  border:1px solid #e2e8f0;
+.mp-card-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));
+  gap:8px;margin-top:8px;
 }
-.card-photo-grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(105px,1fr));
-  gap:8px;
-  margin-top:6px;
+.mp-card-grid a{
+  display:block;border-radius:10px;overflow:hidden;
+  border:1px solid #eef2f7;background:#f8fafc;
 }
-.card-photo-grid a{
-  display:block;
-  border-radius:10px;
-  overflow:hidden;
-  border:1px solid #eef2f7;
-  background:#f8fafc;
-}
-.card-photo-grid img{
-  width:100%;
-  height:105px;
-  object-fit:cover;
-  display:block;
-  margin:0;
-  border-radius:0;
-  border:none;
-  box-shadow:none;
+.mp-card-grid img{
+  width:100%;height:105px;object-fit:cover;display:block;
+  margin:0;border-radius:0;border:none;box-shadow:none;
 }
 </style>
-
 <script>
 (function(){
-  if(window.__multiPhotoPatchedV1) return;
-  window.__multiPhotoPatchedV1 = true;
+  if(window.__mpUltimateV2) return;
+  window.__mpUltimateV2 = true;
 
-  function $(id){ return document.getElementById(id); }
+  function $(id){return document.getElementById(id);}
+  function isUrl(s){return /^https?:\/\//i.test(s||'');}
+  function splitRefs(v){
+    return String(v||'').split(/[,，\n\r\s]+/).map(function(x){return x.trim();}).filter(Boolean);
+  }
 
-  function getGhCfg(){
-    var keys = ['nongru_github_cfg_v2','nongru_github_cfg_v1','nongru_github_cfg'];
-    for(var i=0;i<keys.length;i++){
+  function readGhCfg(){
+    var stores = [localStorage, sessionStorage];
+    for(var s=0;s<stores.length;s++){
+      var st = stores[s];
       try{
-        var raw = localStorage.getItem(keys[i]);
-        if(raw){
-          var d = JSON.parse(raw);
-          if(d && d.owner && d.repo && d.token){
-            return {
-              owner:String(d.owner).trim(),
-              repo:String(d.repo).trim(),
-              branch:(d.branch||'main').trim(),
-              dir:(d.dir||'uploads').trim(),
-              token:String(d.token).trim()
-            };
+        for(var i=0;i<st.length;i++){
+          var k = st.key(i);
+          if(!k) continue;
+          var raw = st.getItem(k);
+          if(!raw || raw.charAt(0) !== '{') continue;
+          var obj;
+          try{ obj = JSON.parse(raw); }catch(e){ continue; }
+          var candidates = [obj];
+          for(var p in obj){
+            if(obj[p] && typeof obj[p] === 'object') candidates.push(obj[p]);
+          }
+          for(var j=0;j<candidates.length;j++){
+            var o = candidates[j];
+            if(!o) continue;
+            var owner = o.owner || o.ghOwner || o.user || o.username;
+            var repo = o.repo || o.ghRepo || o.repository;
+            var token = o.token || o.ghToken || o.pat || o.accessToken;
+            if(owner && repo && token && String(token).length > 10){
+              return {
+                owner:String(owner).trim(),
+                repo:String(repo).trim(),
+                branch:String(o.branch || o.ghBranch || 'main').trim(),
+                dir:String(o.dir || o.ghDir || 'uploads').replace(/^\/+|\/+$/g,''),
+                token:String(token).trim()
+              };
+            }
           }
         }
       }catch(e){}
     }
-    try{
-      for(var j=0;j<localStorage.length;j++){
-        var k = localStorage.key(j);
-        if(k && k.indexOf('nongru_') === 0){
-          var obj = JSON.parse(localStorage.getItem(k));
-          if(obj && obj.owner && obj.repo && obj.token){
-            return {
-              owner:String(obj.owner).trim(),
-              repo:String(obj.repo).trim(),
-              branch:(obj.branch||'main').trim(),
-              dir:(obj.dir||'uploads').trim(),
-              token:String(obj.token).trim()
-            };
-          }
-        }
-      }
-    }catch(e){}
     return null;
-  }
-
-  function isUrl(s){ return /^https?:\/\//i.test(s||''); }
-
-  function splitRefs(val){
-    return String(val||'').split(/[,，\n\r\s]+/).map(function(x){return x.trim();}).filter(Boolean);
-  }
-
-  function setStatus(msg, isError){
-    var st = $('tPhotoStatus');
-    if(st){
-      st.textContent = msg;
-      st.style.color = isError ? '#dc2626' : '#6b7280';
-    }
   }
 
   function compressImage(file){
     return new Promise(function(resolve, reject){
       var reader = new FileReader();
-      reader.onerror = function(){ reject(new Error('读取图片失败')); };
+      reader.onerror = function(){reject(new Error('读取图片失败'));};
       reader.onload = function(){
         var img = new Image();
-        img.onerror = function(){ reject(new Error('图片格式不支持或已损坏')); };
+        img.onerror = function(){reject(new Error('图片格式不支持'));};
         img.onload = function(){
           var maxW = 1280, maxH = 1280;
           var w = img.width, h = img.height;
           if(w > maxW || h > maxH){
             var r = Math.min(maxW/w, maxH/h);
-            w = Math.round(w*r);
-            h = Math.round(h*r);
+            w = Math.round(w*r); h = Math.round(h*r);
           }
           var canvas = document.createElement('canvas');
           canvas.width = w; canvas.height = h;
-          var ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
           var q = 0.78;
           var dataUrl = canvas.toDataURL('image/jpeg', q);
           while(dataUrl.length > 900000 && q > 0.38){
@@ -1662,19 +1610,20 @@ init();
     });
   }
 
-  function uploadOne(file, cfg, index){
+  function uploadOne(file, cfg, idx){
     return compressImage(file).then(function(dataUrl){
       var base64 = (dataUrl.split(',')[1] || '');
       var stamp = Date.now();
-      var safeName = (file.name || ('photo'+index)).replace(/[^a-zA-Z0-9._-]/g,'_').replace(/\.[^.]+$/,'');
-      var fileName = stamp + '-' + index + '-' + safeName + '.jpg';
+      var rand = Math.random().toString(36).slice(2,6);
+      var safeName = (file.name || ('photo'+idx)).replace(/[^a-zA-Z0-9._-]/g,'_').replace(/\.[^.]+$/,'');
+      var fileName = stamp + '-' + idx + '-' + rand + '-' + safeName + '.jpg';
       var dir = (cfg.dir || 'uploads').replace(/^\/+|\/+$/g,'');
       var path = dir ? (dir + '/' + fileName) : fileName;
-      var url = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' +
-                encodeURIComponent(cfg.repo) + '/contents/' +
-                path.split('/').map(encodeURIComponent).join('/');
+      var apiUrl = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' +
+                   encodeURIComponent(cfg.repo) + '/contents/' +
+                   path.split('/').map(encodeURIComponent).join('/');
 
-      return fetch(url, {
+      return fetch(apiUrl, {
         method:'PUT',
         headers:{
           'Authorization':'Bearer ' + cfg.token,
@@ -1684,8 +1633,8 @@ init();
         },
         body: JSON.stringify({
           message:'上传照片 ' + fileName,
-          content: base64,
-          branch: cfg.branch || 'main'
+          content:base64,
+          branch:cfg.branch || 'main'
         })
       }).then(function(res){
         return res.json().catch(function(){return null;}).then(function(data){
@@ -1704,11 +1653,36 @@ init();
     });
   }
 
-  function renderMultiPreview(){
-    var input = $('tPhotoRef');
-    var box = $('tPhotoMultiPreview');
-    if(!input || !box) return;
-    var parts = splitRefs(input.value);
+  function ensurePreviewBox(){
+    var ref = $('tPhotoRef');
+    if(!ref) return null;
+    ref.removeAttribute('maxlength');
+    var box = $('mp-box-ultimate');
+    if(!box){
+      box = document.createElement('div');
+      box.id = 'mp-box-ultimate';
+      var oldPrev = $('tPhotoPreview');
+      if(oldPrev && oldPrev.parentNode){
+        oldPrev.parentNode.insertBefore(box, oldPrev.nextSibling);
+      }else{
+        ref.parentNode.insertBefore(box, ref.nextSibling);
+      }
+    }
+    if(!ref.dataset.mpBoundV2){
+      ref.dataset.mpBoundV2 = '1';
+      ref.addEventListener('input', renderModalPreview);
+      ref.addEventListener('change', renderModalPreview);
+    }
+    return box;
+  }
+
+  function renderModalPreview(){
+    var ref = $('tPhotoRef');
+    var box = ensurePreviewBox();
+    if(!ref || !box) return;
+    if(box.dataset.lastVal === ref.value && box.children.length) return;
+    box.dataset.lastVal = ref.value;
+    var parts = splitRefs(ref.value);
     if(!parts.length){
       box.innerHTML = '';
       return;
@@ -1716,203 +1690,182 @@ init();
     var html = '';
     parts.forEach(function(p, idx){
       if(isUrl(p)){
-        html += '<div class="mp-item">' +
-          '<a href="'+p.replace(/"/g,'&quot;')+'" target="_blank" rel="noopener"><img src="'+p.replace(/"/g,'&quot;')+'" alt="照片"></a>' +
-          '<button type="button" class="mp-remove" data-idx="'+idx+'" title="移除">×</button>' +
+        var safe = p.replace(/"/g,'&quot;');
+        html += '<div class="mp-thumb">' +
+          '<a href="'+safe+'" target="_blank" rel="noopener"><img src="'+safe+'" alt="照片"></a>' +
+          '<button type="button" data-mp-del="'+idx+'" title="移除">×</button>' +
         '</div>';
       }else{
-        html += '<div class="mp-text">📷 '+p.replace(/</g,'&lt;')+'</div>';
+        html += '<div class="mp-text-item">📷 '+p.replace(/</g,'&lt;')+'</div>';
       }
     });
     box.innerHTML = html;
-    box.querySelectorAll('.mp-remove').forEach(function(btn){
-      btn.addEventListener('click', function(e){
-        e.preventDefault(); e.stopPropagation();
-        var idx = parseInt(btn.dataset.idx, 10);
-        var arr = splitRefs(input.value);
-        arr.splice(idx, 1);
-        input.value = arr.join(',');
-        renderMultiPreview();
-      });
-    });
+    var btns = box.querySelectorAll('[data-mp-del]');
+    for(var i=0;i<btns.length;i++){
+      (function(btn){
+        btn.addEventListener('click', function(e){
+          e.preventDefault(); e.stopPropagation();
+          var idx = parseInt(btn.getAttribute('data-mp-del'),10);
+          var arr = splitRefs(ref.value);
+          arr.splice(idx,1);
+          ref.value = arr.join(',');
+          ref.dispatchEvent(new Event('input',{bubbles:true}));
+          renderModalPreview();
+        });
+      })(btns[i]);
+    }
   }
 
-  function handleMultiFiles(fileList){
-    var files = Array.prototype.slice.call(fileList || []);
+  function handleFiles(fileList){
+    var files = Array.prototype.slice.call(fileList||[]);
     if(!files.length) return;
-    var cfg = getGhCfg();
+    var cfg = readGhCfg();
+    var ref = $('tPhotoRef');
+    var st = $('tPhotoStatus');
+    if(!ref) return;
     if(!cfg){
-      setStatus('未配置 GitHub，无法上传', true);
-      alert('请先点右上角 ⋯ 填写并保存 GitHub 配置（用户名、仓库名、Token）');
+      if(st){ st.textContent = '未找到 GitHub 配置'; st.style.color = '#dc2626'; }
+      alert('未找到 GitHub 上传配置，请先点右上角 ⋯ 保存 GitHub 配置');
       return;
     }
-    var input = $('tPhotoRef');
-    if(!input) return;
-
-    var uploadedUrls = [];
+    ensurePreviewBox();
+    window.__mpUploading = true;
     var total = files.length;
-    setStatus('正在压缩并上传 0/' + total + '…', false);
-
-    var chain = Promise.resolve();
+    var ok = 0;
+    var p = Promise.resolve();
     files.forEach(function(file, i){
-      chain = chain.then(function(){
-        setStatus('正在压缩并上传 ' + (i+1) + '/' + total + '…', false);
+      p = p.then(function(){
+        if(st){ st.textContent = '正在上传 ' + (i+1) + '/' + total + '…'; st.style.color = '#6b7280'; }
         return uploadOne(file, cfg, i+1).then(function(url){
-          uploadedUrls.push(url);
-          var cur = splitRefs(input.value);
-          cur.push(url);
-          input.value = cur.join(',');
-          renderMultiPreview();
-          setStatus('已上传 ' + uploadedUrls.length + '/' + total + ' 张', false);
+          var arr = splitRefs(ref.value);
+          arr.push(url);
+          ref.value = arr.join(',');
+          ref.dispatchEvent(new Event('input',{bubbles:true}));
+          renderModalPreview();
+          ok++;
+          if(st){ st.textContent = '已上传 ' + ok + '/' + total + ' 张'; }
         });
       });
     });
-
-    chain.then(function(){
-      setStatus('上传成功，共 ' + uploadedUrls.length + ' 张，已填入链接', false);
+    p.then(function(){
+      window.__mpUploading = false;
+      if(st){ st.textContent = '上传成功，已填入 ' + ok + ' 张照片链接'; st.style.color = '#059669'; }
     }).catch(function(err){
-      setStatus('上传失败：' + (err && err.message ? err.message : '未知错误'), true);
+      window.__mpUploading = false;
+      if(st){ st.textContent = '上传失败：' + (err && err.message ? err.message : '未知错误'); st.style.color = '#dc2626'; }
       alert('照片上传失败：' + (err && err.message ? err.message : '未知错误'));
     });
   }
 
-  function setupFileInput(){
-    var oldInput = $('tPhotoFile');
-    if(!oldInput) return;
-    if(oldInput.dataset.multiPatched === '1') return;
+  // 只拦截任务弹窗里的照片选择，不碰导入 JSON 的 input
+  window.addEventListener('change', function(e){
+    var input = e.target;
+    if(!input || input.tagName !== 'INPUT' || input.type !== 'file') return;
+    if(input.id === 'importFile') return;
+    var isPhoto = (input.accept || '').indexOf('image') > -1 || input.hasAttribute('capture') || /photo/i.test(input.id || '');
+    if(!isPhoto) return;
+    var modal = $('taskModal');
+    if(!modal || modal.classList.contains('hidden')) return;
+    if(!input.files || !input.files.length) return;
+    var files = Array.prototype.slice.call(input.files);
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    try{ input.value = ''; }catch(err){}
+    handleFiles(files);
+  }, true);
 
-    var newInput = oldInput.cloneNode(true);
-    newInput.id = 'tPhotoFile';
-    newInput.setAttribute('multiple', 'multiple');
-    newInput.removeAttribute('capture');
-    newInput.dataset.multiPatched = '1';
-
-    oldInput.parentNode.replaceChild(newInput, oldInput);
-
-    newInput.addEventListener('change', function(e){
-      var files = e.target.files;
-      if(files && files.length){
-        handleMultiFiles(files);
+  // 点击相册/文件选择时自动开启多选
+  var origClick = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function(){
+    try{
+      if(this && this.type === 'file' && !this.hasAttribute('capture')){
+        var isPhoto = (this.accept || '').indexOf('image') > -1 || /photo/i.test(this.id || '');
+        if(isPhoto) this.multiple = true;
       }
-      e.target.value = '';
+    }catch(e){}
+    return origClick.apply(this, arguments);
+  };
+
+  // 照片还没传完时拦住保存
+  window.addEventListener('click', function(e){
+    var btn = e.target && e.target.closest ? e.target.closest('button') : null;
+    if(!btn || !window.__mpUploading) return;
+    var t = (btn.textContent || '').replace(/\s+/g,'');
+    if(t.indexOf('保存') > -1){
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      alert('照片还在上传中，请等上传完成再保存');
+    }
+  }, true);
+
+  function buildGrid(urls){
+    var grid = document.createElement('div');
+    grid.className = 'mp-card-grid';
+    grid.dataset.mpGridDone = '1';
+    urls.forEach(function(u){
+      var a = document.createElement('a');
+      a.href = u; a.target = '_blank'; a.rel = 'noopener';
+      var im = document.createElement('img');
+      im.src = u; im.loading = 'lazy'; im.alt = '现场照片';
+      a.appendChild(im);
+      grid.appendChild(a);
     });
+    return grid;
   }
 
-  function setupModalUI(){
-    var photoRef = $('tPhotoRef');
-    if(photoRef){
-      photoRef.setAttribute('maxlength', '6000');
-      if(photoRef.placeholder.indexOf('多张') === -1){
-        photoRef.placeholder = '上传后自动填入多张图片链接（英文逗号分隔），也可手动填写编号或链接';
-      }
-      if(!photoRef.dataset.multiBound){
-        photoRef.dataset.multiBound = '1';
-        photoRef.addEventListener('input', renderMultiPreview);
-        photoRef.addEventListener('change', renderMultiPreview);
-      }
-    }
-
-    var oldPreview = $('tPhotoPreview');
-    if(oldPreview && !$('tPhotoMultiPreview')){
-      var box = document.createElement('div');
-      box.id = 'tPhotoMultiPreview';
-      box.className = 'multi-photo-grid';
-      oldPreview.parentNode.insertBefore(box, oldPreview.nextSibling);
-    }
-
-    var pickBtn = $('tPickPhoto');
-    if(pickBtn && pickBtn.textContent.indexOf('多张') === -1){
-      pickBtn.textContent = '📷 上传照片（可多张）';
-    }
-  }
-
-  function processPhotoGrids(root){
+  function processCardPhotos(root){
     if(!root) root = document;
-    var imgs = root.querySelectorAll('img.card-img');
-    imgs.forEach(function(img){
-      if(img.dataset.multiDone === '1') return;
-      var rawSrc = img.getAttribute('src') || '';
-      if(rawSrc.indexOf(',') === -1 && rawSrc.indexOf('，') === -1 && rawSrc.indexOf('\n') === -1){
-        img.dataset.multiDone = '1';
-        return;
-      }
-      var urls = rawSrc.split(/[,，\s]+/).map(function(x){return x.trim();}).filter(isUrl);
-      img.dataset.multiDone = '1';
-      if(urls.length < 2) return;
-
-      var grid = document.createElement('div');
-      grid.className = 'card-photo-grid';
-      urls.forEach(function(u){
-        var a = document.createElement('a');
-        a.href = u;
-        a.target = '_blank';
-        a.rel = 'noopener';
-        var im = document.createElement('img');
-        im.className = 'card-img';
-        im.src = u;
-        im.loading = 'lazy';
-        im.alt = '现场照片';
-        im.dataset.multiDone = '1';
-        a.appendChild(im);
-        grid.appendChild(a);
+    var cards = root.querySelectorAll('.card, .board-card, .sum-card');
+    cards.forEach(function(card){
+      var imgs = card.querySelectorAll('img');
+      imgs.forEach(function(img){
+        if(img.dataset.mpDone || img.closest('.mp-card-grid')) return;
+        var raw = img.getAttribute('src') || '';
+        if(raw.indexOf(',') === -1 && raw.indexOf('，') === -1){ img.dataset.mpDone = '1'; return; }
+        var urls = raw.split(/[,，\s]+/).filter(isUrl);
+        if(urls.length < 2){ img.dataset.mpDone = '1'; return; }
+        var grid = buildGrid(urls);
+        var a = img.closest('a');
+        if(a && a.parentNode) a.parentNode.replaceChild(grid, a);
+        else if(img.parentNode) img.parentNode.replaceChild(grid, img);
       });
 
-      var anchor = img.closest('a');
-      if(anchor && anchor.parentNode){
-        anchor.parentNode.replaceChild(grid, anchor);
-      }else if(img.parentNode){
-        img.parentNode.replaceChild(grid, img);
-      }
+      card.querySelectorAll('.pill.photo').forEach(function(pill){
+        if(pill.dataset.mpDone) return;
+        var txt = pill.textContent || '';
+        if(txt.indexOf('http') === -1) return;
+        var urls = txt.split(/[,，\s]+/).filter(isUrl);
+        if(urls.length < 2){ pill.dataset.mpDone = '1'; return; }
+        pill.dataset.mpDone = '1';
+        var grid = buildGrid(urls);
+        pill.parentNode.replaceChild(grid, pill);
+      });
     });
   }
 
-  var modalObserver = null;
-  function watchModal(){
-    var modal = $('taskModal');
-    if(!modal) return;
-    if(!modalObserver){
-      modalObserver = new MutationObserver(function(){
-        if(!modal.classList.contains('hidden')){
-          setupFileInput();
-          setupModalUI();
-          setTimeout(renderMultiPreview, 50);
-        }
-      });
-      modalObserver.observe(modal, {attributes:true, attributeFilter:['class']});
+  var mo = new MutationObserver(function(){
+    var ref = $('tPhotoRef');
+    if(ref){
+      ensurePreviewBox();
+      var modal = $('taskModal');
+      if(modal && !modal.classList.contains('hidden')) renderModalPreview();
     }
-  }
-
-  var contentObserver = null;
-  function watchContent(){
     var content = $('content');
-    if(!content) return;
-    if(!contentObserver){
-      contentObserver = new MutationObserver(function(){
-        processPhotoGrids(content);
-      });
-      contentObserver.observe(content, {childList:true, subtree:true});
-    }
-    processPhotoGrids(content);
-  }
+    if(content) processCardPhotos(content);
+    document.querySelectorAll('input[type="file"]').forEach(function(inp){
+      if((inp.accept || '').indexOf('image') > -1 && !inp.hasAttribute('capture')){
+        inp.multiple = true;
+      }
+    });
+  });
+  mo.observe(document.body, {childList:true, subtree:true, attributes:true, attributeFilter:['class']});
 
-  function initAll(){
-    setupFileInput();
-    setupModalUI();
-    watchModal();
-    watchContent();
-    var modal = $('taskModal');
-    if(modal && !modal.classList.contains('hidden')) renderMultiPreview();
-  }
-
-  if(document.readyState === 'loading'){
-    document.addEventListener('DOMContentLoaded', initAll);
-  }else{
-    initAll();
-  }
-  setTimeout(initAll, 500);
-  setTimeout(initAll, 1500);
+  window.addEventListener('load', function(){
+    renderModalPreview();
+    processCardPhotos(document.getElementById('content'));
+  });
 })();
 </script>
-<!-- ===== 多照片上传补丁 结束 ===== -->
+<!-- ===== 多照片上传增强版V2 结束 ===== -->
 </body>
 </html>
