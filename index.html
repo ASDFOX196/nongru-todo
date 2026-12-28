@@ -546,7 +546,7 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
 }
 </style>
 </head>
-  <!-- ===== 保存后自动上传 GitHub 开始 ===== -->
+<!-- ===== 保存后自动上传 GitHub 开始 ===== -->
 <style>
 #autoSyncToast{
   position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);
@@ -559,8 +559,8 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
 <div id="autoSyncToast"></div>
 <script>
 (function(){
-  if(window.__autoSaveGithubPatched) return;
-  window.__autoSaveGithubPatched = true;
+  if(window.__autoSaveGithubPatchedV2) return;
+  window.__autoSaveGithubPatchedV2 = true;
 
   var toastEl = document.getElementById('autoSyncToast');
   var toastTimer = null;
@@ -572,23 +572,22 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
     toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, ms || 2200);
   }
 
-  var pushTimer = null;
-  var isPushing = false;
-  var currentRetry = false;
-  var ignoreUntil = Date.now() + 2500;
+  var debounceTimer = null;
+  var pollTimer = null;
+  var busy = false;
+  var pendingAgain = false;
+  var step = 'idle';
+  var retried = false;
+  var ignoreUntil = Date.now() + 3000;
+  var stepStartAt = 0;
 
   function findSyncButton(type){
-    if(type === 'push'){
-      var sp = document.getElementById('sPush');
-      if(sp) return sp;
-      var qp = document.getElementById('quickPushBtn');
-      if(qp) return qp;
-    }else{
-      var sl = document.getElementById('sPull');
-      if(sl) return sl;
-      var ql = document.getElementById('quickPullBtn');
-      if(ql) return ql;
-    }
+    var id = (type === 'push') ? 'sPush' : 'sPull';
+    var el = document.getElementById(id);
+    if(el) return el;
+    var qid = (type === 'push') ? 'quickPushBtn' : 'quickPullBtn';
+    el = document.getElementById(qid);
+    if(el) return el;
     var all = document.querySelectorAll('button');
     for(var i=0;i<all.length;i++){
       if(all[i].closest && all[i].closest('.fab-quick-sync')) continue;
@@ -599,88 +598,150 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
     return null;
   }
 
-  function triggerAutoPush(fromRetry){
-    if(isPushing) return;
-    var pushBtn = findSyncButton('push');
-    if(!pushBtn){
-      showToast('未找到上传按钮，请点重载页面', 2500);
+  function getSyncStatusText(){
+    var el = document.getElementById('syncStatus');
+    return el ? (el.textContent || '') : '';
+  }
+
+  function stopPoll(){ clearInterval(pollTimer); pollTimer = null; }
+
+  function startPoll(){
+    stopPoll();
+    pollTimer = setInterval(function(){
+      if(!busy){ stopPoll(); return; }
+      var txt = getSyncStatusText();
+      var isBusyText = txt.indexOf('同步中') > -1 || txt.indexOf('检查中') > -1 || txt.indexOf('拉取中') > -1;
+      var elapsed = Date.now() - stepStartAt;
+      if(isBusyText) return;
+      if(elapsed < 700) return;
+
+      if(step === 'pull'){
+        stopPoll();
+        step = 'push';
+        stepStartAt = Date.now();
+        showToast('☁️ 正在自动上传到 GitHub...', 3000);
+        var pushBtn = findSyncButton('push');
+        if(pushBtn){ try{ pushBtn.click(); }catch(e){} }
+        startPoll();
+      }else if(step === 'push'){
+        stopPoll();
+        if(txt.indexOf('同步失败') > -1){
+          if(!retried){
+            retried = true;
+            step = 'pull';
+            stepStartAt = Date.now();
+            showToast('⚠️ 版本冲突，重新拉取后再上传...', 3000);
+            var pb = findSyncButton('pull');
+            if(pb){ try{ pb.click(); }catch(e){} }
+            startPoll();
+          }else{
+            busy = false;
+            step = 'idle';
+            showToast('❌ 自动上传仍失败，请手动点上传或检查网络', 3500);
+            if(pendingAgain){ pendingAgain=false; scheduleAutoSync(1200); }
+          }
+        }else if(txt.indexOf('已同步') > -1){
+          busy = false;
+          step = 'idle';
+          showToast('✅ 已自动同步到 GitHub', 2000);
+          if(pendingAgain){ pendingAgain=false; scheduleAutoSync(1000); }
+        }
+      }
+    }, 400);
+  }
+
+  function beginSync(){
+    if(busy){ pendingAgain = true; return; }
+    if(Date.now() < ignoreUntil) return;
+    busy = true;
+    pendingAgain = false;
+    retried = false;
+    step = 'pull';
+    stepStartAt = Date.now();
+    showToast('☁️ 正在自动同步到 GitHub...', 3000);
+
+    var pullBtn = findSyncButton('pull');
+    if(!pullBtn){
+      busy = false; step = 'idle';
+      showToast('未找到同步按钮，请点重载页面', 2500);
       return;
     }
-    isPushing = true;
-    currentRetry = !!fromRetry;
-    ignoreUntil = Date.now() + 6000;
-    showToast(fromRetry ? '🔄 自动重试上传...' : '☁️ 正在自动上传到 GitHub...');
-    try{ pushBtn.click(); }catch(e){}
+    try{ pullBtn.click(); }catch(e){}
+    startPoll();
   }
 
-  var origAlert = window.alert;
-  window.alert = function(msg){
-    var text = String(msg || '');
-    if(isPushing || Date.now() < ignoreUntil){
-      if(text.indexOf('拉取失败') > -1){
-        showToast('❌ 自动拉取失败，请检查网络', 3200);
-        isPushing = false;
-        return;
-      }
-      if(text.indexOf('失败') > -1 || text.indexOf('does not match') > -1 || text.indexOf('Conflict') > -1 || text.indexOf('409') > -1){
-        if(!currentRetry){
-          showToast('⚠️ 版本冲突，自动拉取合并后重试...', 3000);
-          var pullBtn = findSyncButton('pull');
-          if(pullBtn){ try{ pullBtn.click(); }catch(e){} }
-          setTimeout(function(){
-            isPushing = false;
-            triggerAutoPush(true);
-          }, 2000);
-        }else{
-          showToast('❌ 自动上传仍失败，请手动点立即刷新或检查网络', 3500);
-          isPushing = false;
-        }
-        return;
-      }
-      if(text.indexOf('成功') > -1 || text.indexOf('已上传') > -1 || text.indexOf('最新') > -1){
-        showToast('✅ 已自动同步到 GitHub', 2000);
-        isPushing = false;
-        return;
-      }
-    }
-    origAlert.apply(window, arguments);
-  };
-
-  function scheduleAutoPush(){
-    if(Date.now() < ignoreUntil || isPushing) return;
-    clearTimeout(pushTimer);
-    pushTimer = setTimeout(function(){ triggerAutoPush(false); }, 600);
+  function scheduleAutoSync(delay){
+    if(busy){ pendingAgain = true; return; }
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(function(){ beginSync(); }, delay || 900);
   }
 
-  // 只要本机数据保存到 localStorage，就自动上传
   var origSetItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function(key, value){
     origSetItem.apply(this, arguments);
     try{
       if(typeof key === 'string' && key.indexOf('nongru_') === 0){
         if(key.indexOf('github_cfg') > -1) return;
-        scheduleAutoPush();
+        if(key.indexOf('sync') > -1 && key.indexOf('notebook') === -1) return;
+        scheduleAutoSync(900);
       }
     }catch(e){}
   };
 
-  // 兜底：点保存、切状态、删除等按钮时也触发
-  document.addEventListener('click', function(e){
-    var btn = e.target.closest('button');
-    if(!btn) return;
-    if(btn.closest('.fab-quick-sync')) return;
-    var txt = (btn.textContent || '').replace(/\s+/g,'');
-    if(
-      (txt.indexOf('保存') > -1 && txt.indexOf('配置') === -1 && txt.indexOf('设置') === -1) ||
-      txt.indexOf('已处理') > -1 ||
-      txt.indexOf('进行中') > -1 ||
-      txt.indexOf('待处理') > -1 ||
-      txt.indexOf('删除') > -1 ||
-      txt.indexOf('清空已处理') > -1
-    ){
-      setTimeout(scheduleAutoPush, 300);
+  var origConfirm = window.confirm;
+  window.confirm = function(){
+    if(busy) return true;
+    return origConfirm.apply(window, arguments);
+  };
+
+  var origAlert = window.alert;
+  window.alert = function(msg){
+    var text = String(msg || '');
+    if(busy || Date.now() < ignoreUntil){
+      if(step === 'pull'){
+        if(text.indexOf('失败') > -1 && text.indexOf('合并') === -1){
+          busy = false; step = 'idle'; stopPoll();
+          showToast('❌ 自动拉取失败，请检查网络', 3000);
+          return;
+        }
+        stopPoll();
+        step = 'push';
+        stepStartAt = Date.now();
+        showToast('☁️ 正在自动上传到 GitHub...', 3000);
+        var pushBtn = findSyncButton('push');
+        if(pushBtn){ try{ pushBtn.click(); }catch(e){} }
+        startPoll();
+        return;
+      }
+      if(step === 'push'){
+        if(text.indexOf('失败') > -1 || text.indexOf('does not match') > -1 || text.indexOf('Conflict') > -1 || text.indexOf('409') > -1){
+          stopPoll();
+          if(!retried){
+            retried = true;
+            step = 'pull';
+            stepStartAt = Date.now();
+            showToast('⚠️ 版本冲突，自动拉取合并后重试...', 3000);
+            var pullBtn = findSyncButton('pull');
+            if(pullBtn){ try{ pullBtn.click(); }catch(e){} }
+            startPoll();
+          }else{
+            busy = false; step = 'idle';
+            showToast('❌ 自动上传仍失败，请手动点上传或检查网络', 3500);
+          }
+          return;
+        }
+        if(text.indexOf('已上传') > -1 || text.indexOf('成功') > -1){
+          stopPoll();
+          busy = false; step = 'idle';
+          showToast('✅ 已自动同步到 GitHub', 2000);
+          if(pendingAgain){ pendingAgain=false; scheduleAutoSync(1000); }
+          return;
+        }
+      }
+      return;
     }
-  }, true);
+    origAlert.apply(window, arguments);
+  };
 })();
 </script>
 <!-- ===== 保存后自动上传 GitHub 结束 ===== -->
