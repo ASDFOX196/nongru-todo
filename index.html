@@ -591,10 +591,11 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
   <div class="field-row"><div class="field"><label>截止/超时时间（可选）</label><input type="datetime-local" id="tDueAt"></div><div class="field"><label>处理状态</label><select id="tStatus"><option value="pending">待处理</option><option value="doing">进行中</option><option value="done">已处理</option></select></div></div>
   <div class="field">
     <label>照片（上传到 GitHub 仓库）</label>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="card-op" id="tPickPhoto">📷 上传照片到 GitHub</button><span id="tPhotoStatus" style="font-size:12px;color:#6b7280">未上传</span></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="card-op" id="tTakePhoto">📷 拍照上传</button><button type="button" class="card-op" id="tChoosePhoto">🖼️ 从相册/文件选择</button><span id="tPhotoStatus" style="font-size:12px;color:#6b7280">未上传</span></div>
     <input type="text" id="tPhotoRef" maxlength="500" placeholder="上传后自动填入图片链接，也可手动填写图片地址或编号" style="margin-top:6px">
     <img id="tPhotoPreview" class="photo-preview" hidden>
-    <input type="file" id="tPhotoFile" accept="image/*" capture="environment" hidden>
+    <input type="file" id="tPhotoCameraFile" accept="image/*" capture="environment" hidden>
+    <input type="file" id="tPhotoGalleryFile" accept="image/*" hidden>
   </div>
   <div class="hint">照片上传到当前配置的 GitHub 仓库 uploads/ 目录。私有仓库中的照片仅能由有权限且已配置 Token 的设备查看。</div>
   <div class="field"><label>备注（可选）</label><textarea id="tNote" rows="2" placeholder="补充说明..."></textarea></div>
@@ -1172,7 +1173,7 @@ function renderNotesView(box){
 function touch(rec){rec.updatedAt=Date.now();}
 function toggleRecordStatus(id,status){var rec=state.records.find(function(r){return r.id===id;});if(!rec)return;rec.status=status;rec.doneAt=status==='done'?Date.now():null;if(status==='done')rec.notified={remind:true,due:true};else rec.notified={remind:false,due:false};touch(rec);markChanged();renderSidebar();renderContent();}
 function deleteRecord(id){var rec=state.records.find(function(r){return r.id===id;});if(!rec)return;if(!confirm('确定删除这条记录？\n\n'+rec.content))return;state.tombstones['record:'+id]=Date.now();state.records=state.records.filter(function(r){return r.id!==id;});markChanged();renderSidebar();renderContent();}
-function openTaskModal(id,triggerPhoto){editingTaskId=id||null;$('taskModalTitle').textContent=id?'编辑待办':'新建待办';var ts=$('tTeam');ts.innerHTML='';TEAMS.forEach(function(t){ts.add(new Option(t,t));});if(id){var rec=state.records.find(function(r){return r.id===id;});if(!rec)return;$('tContent').value=rec.content||'';$('tTeam').value=rec.team||DEFAULT_TEAM;$('tShift').value=rec.shift||'早班';$('tRecordTime').value=toLocalInput(rec.recordTime||rec.createdAt||Date.now());$('tRemindAt').value=rec.remindAt?toLocalInput(rec.remindAt):'';$('tDueAt').value=rec.dueAt?toLocalInput(rec.dueAt):'';$('tStatus').value=rec.status||'pending';$('tPhotoRef').value=rec.photoRef||'';$('tNote').value=rec.note||'';}else{$('tContent').value='';$('tTeam').value=TEAMS.indexOf(state.activeSection)>-1?state.activeSection:DEFAULT_TEAM;$('tShift').value='早班';$('tRecordTime').value=toLocalInput(Date.now());$('tRemindAt').value='';$('tDueAt').value='';$('tStatus').value='pending';$('tPhotoRef').value='';$('tNote').value='';}updateTaskPhotoPreview();$('taskModal').classList.remove('hidden');if(triggerPhoto)setTimeout(function(){$('tPhotoFile').click();},150);}
+function openTaskModal(id,triggerPhoto){editingTaskId=id||null;$('taskModalTitle').textContent=id?'编辑待办':'新建待办';var ts=$('tTeam');ts.innerHTML='';TEAMS.forEach(function(t){ts.add(new Option(t,t));});if(id){var rec=state.records.find(function(r){return r.id===id;});if(!rec)return;$('tContent').value=rec.content||'';$('tTeam').value=rec.team||DEFAULT_TEAM;$('tShift').value=rec.shift||'早班';$('tRecordTime').value=toLocalInput(rec.recordTime||rec.createdAt||Date.now());$('tRemindAt').value=rec.remindAt?toLocalInput(rec.remindAt):'';$('tDueAt').value=rec.dueAt?toLocalInput(rec.dueAt):'';$('tStatus').value=rec.status||'pending';$('tPhotoRef').value=rec.photoRef||'';$('tNote').value=rec.note||'';}else{$('tContent').value='';$('tTeam').value=TEAMS.indexOf(state.activeSection)>-1?state.activeSection:DEFAULT_TEAM;$('tShift').value='早班';$('tRecordTime').value=toLocalInput(Date.now());$('tRemindAt').value='';$('tDueAt').value='';$('tStatus').value='pending';$('tPhotoRef').value='';$('tNote').value='';}updateTaskPhotoPreview();$('tPhotoCameraFile').value='';$('tPhotoGalleryFile').value='';$('tPhotoStatus').textContent=$('tPhotoRef').value?'已填写照片':'未上传';$('taskModal').classList.remove('hidden');if(triggerPhoto)setTimeout(function(){$('tPhotoCameraFile').click();},150);}
 function saveTaskModal(){var content=$('tContent').value.trim();if(!content){alert('请填写处理内容');return;}var recTime=parseLocalInput($('tRecordTime').value)||Date.now();var remindAt=parseLocalInput($('tRemindAt').value),dueAt=parseLocalInput($('tDueAt').value);var team=$('tTeam').value,shift=$('tShift').value,status=$('tStatus').value,photoRef=$('tPhotoRef').value.trim(),note=$('tNote').value.trim();if(editingTaskId){var rec=state.records.find(function(r){return r.id===editingTaskId;});if(!rec)return;var old=rec.status;rec.content=content;rec.team=team;rec.shift=shift;rec.recordTime=recTime;rec.remindAt=remindAt;rec.dueAt=dueAt;rec.status=status;rec.photoRef=photoRef;rec.note=note;delete rec.image;if(old!==status)rec.doneAt=status==='done'?Date.now():null;rec.notified={remind:false,due:false};touch(rec);}else{var now=Date.now();state.records.unshift({id:uid(),team:team,content:content,recordTime:recTime,shift:shift,status:status,remindAt:remindAt,dueAt:dueAt,photoRef:photoRef,note:note,notified:{remind:false,due:false},createdAt:now,doneAt:status==='done'?now:null,updatedAt:now});}$('taskModal').classList.add('hidden');markChanged();renderSidebar();renderContent();}
 
 /* 规则 */
@@ -1243,8 +1244,10 @@ function bindEvents(){
   $('sPull').addEventListener('click',function(){cloudPull(false).catch(function(){});});
   $('sPush').addEventListener('click',function(){cloudPush(false).catch(function(){});});
 
-  $('tPickPhoto').addEventListener('click',function(){$('tPhotoFile').click();});
-  $('tPhotoFile').addEventListener('change',function(e){var f=e.target.files[0];if(f)handleTaskPhotoFile(f);e.target.value='';});
+  $('tTakePhoto').addEventListener('click',function(){$('tPhotoCameraFile').click();});
+  $('tChoosePhoto').addEventListener('click',function(){$('tPhotoGalleryFile').click();});
+  $('tPhotoCameraFile').addEventListener('change',function(e){var f=e.target.files[0];if(f)handleTaskPhotoFile(f);e.target.value='';});
+  $('tPhotoGalleryFile').addEventListener('change',function(e){var f=e.target.files[0];if(f)handleTaskPhotoFile(f);e.target.value='';});
   $('tPhotoRef').addEventListener('input',function(){updateTaskPhotoPreview();});
 
   $('btnExport').addEventListener('click',exportData);
