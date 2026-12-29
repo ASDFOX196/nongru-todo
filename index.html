@@ -683,11 +683,17 @@ function uploadPhotoSingle(file,idx){
     var stamp=Date.now(),rand=Math.random().toString(36).slice(2,6);
     var safe=(file.name||('photo'+idx)).replace(/[^a-zA-Z0-9._-]/g,'_').replace(/\.[^.]+$/,'');
     var fileName=stamp+'-'+idx+'-'+rand+'-'+safe+'.jpg';
-    var path=ghPath(fileName);
-    return ghFetch('PUT',path,{message:'上传照片 '+fileName,content:base64,branch:ghCfg.branch||'main'}).then(function(data){
-      var dl=(data&&data.content&&data.content.download_url)||'';
-      if(!dl){var b=ghCfg.branch||'main';dl='https://raw.githubusercontent.com/'+ghCfg.owner+'/'+ghCfg.repo+'/'+b+'/'+path;}
-      return dl;
+    if(!pushReady()){return Promise.reject(new Error('请先在右上角 ⋯ 里配置推送 Worker 网址和密钥，照片走 Worker 上传 R2'));}
+    return fetch(pushCfg.url.replace(/\/+$/,'')+'/api/upload',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+pushCfg.token},
+      body:JSON.stringify({fileName:fileName,base64:base64})
+    }).then(function(r){
+      return r.json().catch(function(){return null;}).then(function(d){
+        if(!r.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+        if(!d||!d.url)throw new Error('Worker 没有返回图片链接');
+        return d.url;
+      });
     });
   });
 }
