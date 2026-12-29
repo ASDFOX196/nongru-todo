@@ -390,7 +390,7 @@ var DEFAULT_TEAM='离心班';
 var ALL_DAYS=[1,2,3,4,5,6,0];
 var DAY_NAMES={1:'周一',2:'周二',3:'周三',4:'周四',5:'周五',6:'周六',0:'周日'};
 
-var state={activeSection:'离心班',activeTab:'cards',records:[],notes:[],rules:[],tombstones:{},localUpdatedAt:Date.now(),collapsed:{pending:false,doing:false,done:true},calMonth:new Date().getMonth(),calYear:new Date().getFullYear(),calSelDate:null,searchText:'',highlightRecordId:null,highlightNoteId:null};
+var state={activeSection:'离心班',activeTab:'cards',records:[],notes:[],rules:[],tombstones:{},localUpdatedAt:Date.now(),collapsed:{pending:false,doing:false,done:true},calMonth:new Date().getMonth(),calYear:new Date().getFullYear(),calSelDate:null,searchText:'',highlightRecordId:null,highlightNoteId:null,ruleHistorySelected:{},ruleHistoryCollapsed:false}; 
 var ghCfg={owner:'',repo:'',branch:'main',dir:'uploads',dataPath:'data/notebook.json',token:''};
 var pushCfg={url:'',token:''};
 var syncState={busy:false,dirty:false,lastSyncAt:0};
@@ -752,14 +752,183 @@ function jumpToSearchResult(res){
 
 /* 侧边栏与内容渲染 */
 function renderSidebar(){
-  var box=$('sideScroll');box.innerHTML='';$('brandSub').textContent='☰ '+state.activeSection;
-  var gt=document.createElement('div');gt.className='side-group-title';gt.textContent='板块';box.appendChild(gt);
-  TEAMS.forEach(function(team){var cnt=state.records.filter(function(r){return r.team===team&&r.status!=='done';}).length;var item=document.createElement('div');item.className='nav-item'+(state.activeSection===team?' active':'');item.innerHTML='<span class="ico">▤</span><span class="name">'+esc(team)+'</span>'+(cnt?'<span class="badge">'+cnt+'</span>':'')+'<span class="more">⋯</span>';item.addEventListener('click',function(e){if(e.target.classList.contains('more')){e.stopPropagation();openRuleForTeam(team);return;}switchSection(team);});box.appendChild(item);});
-  var ft=document.createElement('div');ft.className='side-group-title';ft.textContent='功能';box.appendChild(ft);
-  ['车间常识','处理情况汇总'].forEach(function(name){var item=document.createElement('div');item.className='nav-item'+(state.activeSection===name?' active':'');item.innerHTML='<span class="ico">'+(name==='车间常识'?'📖':'📊')+'</span><span class="name">'+name+'</span>';item.addEventListener('click',function(){switchSection(name);});box.appendChild(item);});
-  var rt=document.createElement('div');rt.className='side-group-title';rt.textContent='提醒规则 / 一次性提醒';box.appendChild(rt);
+  var box=$('sideScroll');
+  box.innerHTML='';
+  $('brandSub').textContent='☰ '+state.activeSection;
+
+  var gt=document.createElement('div');
+  gt.className='side-group-title';
+  gt.textContent='板块';
+  box.appendChild(gt);
+
+  TEAMS.forEach(function(team){
+    var cnt=state.records.filter(function(r){
+      return r.team===team&&r.status!=='done';
+    }).length;
+
+    var item=document.createElement('div');
+    item.className='nav-item'+(state.activeSection===team?' active':'');
+    item.innerHTML='<span class="ico">▤</span><span class="name">'+esc(team)+'</span>'
+      +(cnt?'<span class="badge">'+cnt+'</span>':'')
+      +'<span class="more">⋯</span>';
+
+    item.addEventListener('click',function(e){
+      if(e.target.classList.contains('more')){
+        e.stopPropagation();
+        openRuleForTeam(team);
+        return;
+      }
+      switchSection(team);
+    });
+    box.appendChild(item);
+  });
+
+  var ft=document.createElement('div');
+  ft.className='side-group-title';
+  ft.textContent='功能';
+  box.appendChild(ft);
+
+  ['车间常识','处理情况汇总'].forEach(function(name){
+    var item=document.createElement('div');
+    item.className='nav-item'+(state.activeSection===name?' active':'');
+    item.innerHTML='<span class="ico">'+(name==='车间常识'?'📖':'📊')+'</span><span class="name">'+name+'</span>';
+    item.addEventListener('click',function(){switchSection(name);});
+    box.appendChild(item);
+  });
+
+  var rt=document.createElement('div');
+  rt.className='side-group-title';
+  rt.textContent='提醒规则 / 一次性提醒';
+  box.appendChild(rt);
+
   var kw=($('sideSearch').value||'').trim().toLowerCase();
-  state.rules.forEach(function(rule){if(kw&&(rule.name||'').toLowerCase().indexOf(kw)===-1&&(rule.team||'').toLowerCase().indexOf(kw)===-1)return;var sub='';if(rule.type==='once')sub=rule.fired?'已提醒':(rule.onceAt?fmtShortTime(rule.onceAt):'一次性');else if(rule.type==='overdue')sub='超'+(rule.overHours!=null?rule.overHours:4)+'h';else sub=(rule.times&&rule.times[0])||'';var item=document.createElement('div');item.className='rule-item'+(rule.enabled&&!rule.fired?' enabled':'')+(rule.type==='once'?' once':'')+(rule.fired?' fired':'');item.innerHTML='<span class="r-ico">'+(rule.type==='once'?'⏱️':'⏰')+'</span><span class="r-name">'+esc(rule.name)+'<span class="r-sub">'+esc(sub)+'</span></span><span class="dot"></span>';item.addEventListener('click',function(){openRuleModal(rule.id);});box.appendChild(item);});
+  var activeRules=state.rules.filter(function(rule){return !rule.fired;});
+  var firedRules=state.rules.filter(function(rule){return rule.fired;});
+
+  activeRules.forEach(function(rule){
+    if(kw&&(rule.name||'').toLowerCase().indexOf(kw)===-1&&(rule.team||'').toLowerCase().indexOf(kw)===-1)return;
+
+    var sub='';
+    if(rule.type==='once'){
+      sub=rule.onceAt?fmtShortTime(rule.onceAt):'一次性';
+    }else if(rule.type==='overdue'){
+      sub='超'+(rule.overHours!=null?rule.overHours:4)+'h';
+    }else{
+      sub=(rule.times&&rule.times[0])||'';
+    }
+
+    var item=document.createElement('div');
+    item.className='rule-item'+(rule.enabled?' enabled':'')+(rule.type==='once'?' once':'');
+    item.innerHTML='<span class="r-ico">'+(rule.type==='once'?'⏱️':'⏰')+'</span>'
+      +'<span class="r-name">'+esc(rule.name)+'<span class="r-sub">'+esc(sub)+'</span></span>'
+      +'<span class="dot"></span>';
+
+    item.addEventListener('click',function(){openRuleModal(rule.id);});
+    box.appendChild(item);
+  });
+
+  if(firedRules.length){
+    var histHead=document.createElement('div');
+    histHead.className='side-group-title';
+    histHead.style.cursor='pointer';
+    histHead.style.display='flex';
+    histHead.style.justifyContent='space-between';
+    histHead.style.alignItems='center';
+    histHead.innerHTML='<span>已触发提醒（'+firedRules.length+'）</span>'
+      +'<span>'+(state.ruleHistoryCollapsed?'▶':'▼')+'</span>';
+
+    histHead.addEventListener('click',function(){
+      state.ruleHistoryCollapsed=!state.ruleHistoryCollapsed;
+      save();
+      renderSidebar();
+    });
+    box.appendChild(histHead);
+
+    if(!state.ruleHistoryCollapsed){
+      var selectedCount=firedRules.filter(function(r){
+        return state.ruleHistorySelected[r.id];
+      }).length;
+
+      var batch=document.createElement('div');
+      batch.style.cssText='display:flex;gap:7px;padding:4px 12px 8px;';
+      batch.innerHTML='<button class="card-op" id="selectAllFiredRules" style="flex:1">全选</button>'
+        +'<button class="card-op red" id="deleteSelectedFiredRules" style="flex:1">删除所选'
+        +(selectedCount?'（'+selectedCount+'）':'')+'</button>';
+      box.appendChild(batch);
+
+      batch.querySelector('#selectAllFiredRules').addEventListener('click',function(){
+        var allSelected=firedRules.every(function(r){
+          return state.ruleHistorySelected[r.id];
+        });
+
+        firedRules.forEach(function(r){
+          if(allSelected)delete state.ruleHistorySelected[r.id];
+          else state.ruleHistorySelected[r.id]=true;
+        });
+
+        save();
+        renderSidebar();
+      });
+
+      batch.querySelector('#deleteSelectedFiredRules').addEventListener('click',deleteSelectedFiredRules);
+
+      firedRules.forEach(function(rule){
+        if(kw&&(rule.name||'').toLowerCase().indexOf(kw)===-1&&(rule.team||'').toLowerCase().indexOf(kw)===-1)return;
+
+        var sub=rule.firedAt
+          ?('已提醒 '+fmtShortTime(rule.firedAt))
+          :(rule.onceAt?fmtShortTime(rule.onceAt):'已触发');
+
+        var item=document.createElement('div');
+        item.className='rule-item fired';
+        item.style.gap='8px';
+        item.innerHTML='<input type="checkbox" class="fired-rule-check" '
+          +(state.ruleHistorySelected[rule.id]?'checked':'')
+          +' style="width:16px;height:16px;accent-color:var(--red);flex:0 0 16px">'
+          +'<span class="r-ico">⏱️</span>'
+          +'<span class="r-name">'+esc(rule.name)
+          +'<span class="r-sub">'+esc(sub)+'</span></span>';
+
+        item.querySelector('.fired-rule-check').addEventListener('click',function(e){
+          e.stopPropagation();
+          if(this.checked)state.ruleHistorySelected[rule.id]=true;
+          else delete state.ruleHistorySelected[rule.id];
+          save();
+          renderSidebar();
+        });
+
+        item.addEventListener('click',function(){openRuleModal(rule.id);});
+        box.appendChild(item);
+      });
+    }
+  }
+}
+function deleteSelectedFiredRules(){
+  var ids=Object.keys(state.ruleHistorySelected).filter(function(id){
+    return state.rules.some(function(r){
+      return r.id===id&&r.fired;
+    });
+  });
+
+  if(!ids.length){
+    alert('请先勾选要删除的已触发提醒');
+    return;
+  }
+
+  if(!confirm('确定删除选中的 '+ids.length+' 条已触发提醒？删除后不会再显示。'))return;
+
+  ids.forEach(function(id){
+    state.tombstones['rule:'+id]=Date.now();
+    delete state.ruleHistorySelected[id];
+  });
+
+  state.rules=state.rules.filter(function(r){
+    return !ids.includes(r.id);
+  });
+
+  markChanged();
+  renderSidebar();
+  renderContent();
 }
 function switchSection(sec){state.activeSection=sec;state.searchText='';var hide=(sec==='车间常识'||sec==='处理情况汇总');$('tabsBar').hidden=hide;$('fabAdd').hidden=hide;$('topTitle').textContent=sec;save();renderSidebar();renderContent();closeSidebarOnMobile();}
 function getTeamRecords(team){var arr=state.records.filter(function(r){return r.team===team;});var kw=state.searchText.trim().toLowerCase();if(kw)arr=arr.filter(function(r){return (r.content||'').toLowerCase().indexOf(kw)>-1||(r.note||'').toLowerCase().indexOf(kw)>-1||(r.photoRef||'').toLowerCase().indexOf(kw)>-1;});return arr;}
