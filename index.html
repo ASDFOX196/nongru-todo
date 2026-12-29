@@ -339,6 +339,19 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
   <div class="field"><label>标题</label><input type="text" id="nTitle" maxlength="100"></div>
   <div class="field"><label>所属板块/标签</label><input type="text" id="nTeam" placeholder="如：离心班 / 通用"></div>
   <div class="field"><label>内容</label><textarea id="nContent" rows="6"></textarea></div>
+  <div class="field">
+    <label>照片（支持多张，上传到 GitHub 仓库）</label>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="card-op" id="nTakePhoto">📷 拍照上传</button>
+      <button type="button" class="card-op" id="nChoosePhoto">🖼️ 从相册选多张</button>
+      <span id="nPhotoStatus" style="font-size:12px;color:#6b7280">未上传</span>
+    </div>
+    <input type="text" id="nPhotoRef" maxlength="4000" placeholder="上传后自动填入图片链接，多张用逗号分隔；也可手动填编号" style="margin-top:6px">
+    <div id="nPhotoPreviewList" class="task-photo-list"></div>
+    <input type="file" id="nPhotoCameraFile" accept="image/*" capture="environment" hidden>
+    <input type="file" id="nPhotoGalleryFile" accept="image/*" multiple hidden>
+  </div>
+  <div class="hint">照片逐张压缩后上传到 GitHub 仓库 uploads/ 目录。一次建议选 1～9 张，保存后另一台设备会自动显示缩略图。</div>
   <div class="modal-actions"><button class="btn-ghost" id="nCancel">取消</button><button class="btn-primary" id="nSave">保存</button></div>
 </div></div>
 
@@ -424,7 +437,7 @@ function seedData(){var now=Date.now();state.records=[{id:uid(),team:'离心班'
 
 function normalizeItems(){
   state.records.forEach(function(r){if(!r.team)r.team=DEFAULT_TEAM;if(r.status!=='done'&&r.status!=='doing')r.status='pending';if(!r.shift)r.shift='早班';if(!r.recordTime)r.recordTime=r.createdAt||Date.now();if(!r.notified)r.notified={remind:false,due:false};if(r.photoRef===undefined)r.photoRef='';if(!r.updatedAt)r.updatedAt=r.recordTime||r.createdAt||Date.now();if(r.image){if(!r.photoRef)r.photoRef='旧版内嵌照片已清理';delete r.image;}});
-  state.notes.forEach(function(n){if(!n.updatedAt)n.updatedAt=n.createdAt||Date.now();if(!n.team)n.team='';});
+  state.notes.forEach(function(n){if(!n.updatedAt)n.updatedAt=n.createdAt||Date.now();if(!n.team)n.team='';if(n.photoRef===undefined)n.photoRef='';});
   state.rules.forEach(function(r){if(!r.type)r.type='daily';if(r.enabled===undefined)r.enabled=true;if(!r.lastFired)r.lastFired={};if(!r.days)r.days=ALL_DAYS.slice();if(!r.updatedAt)r.updatedAt=Date.now();});
   var tombs=state.tombstones||{};state.records=state.records.filter(function(x){return !tombs['record:'+x.id];});state.notes=state.notes.filter(function(x){return !tombs['note:'+x.id];});state.rules=state.rules.filter(function(x){return !tombs['rule:'+x.id];});if(!state.rules.length)state.rules=defaultRules();
 }
@@ -720,11 +733,64 @@ function handleTaskPhotoFiles(fileList){
   });
 }
 
+/* 常识照片 */
+function renderNotePhotoPreview(){
+  var refInput=$('nPhotoRef'),listEl=$('nPhotoPreviewList');
+  if(!refInput||!listEl)return;
+  var refs=splitPhotoRefs(refInput.value);listEl.innerHTML='';
+  refs.forEach(function(ref,idx){
+    if(isUrl(ref)){
+      var box=document.createElement('div');box.className='task-photo-thumb';
+      var img=document.createElement('img');img.alt='照片';img.loading='lazy';
+      attachImgFallback(img,ref);
+      img.addEventListener('click',function(e){e.stopPropagation();openPhotoViewer(ref);});
+      var del=document.createElement('button');del.type='button';del.textContent='×';del.title='移除';
+      del.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();var arr=splitPhotoRefs(refInput.value);arr.splice(idx,1);refInput.value=arr.join(',');renderNotePhotoPreview();});
+      box.appendChild(img);box.appendChild(del);listEl.appendChild(box);
+    }else{
+      var txt=document.createElement('div');txt.className='task-photo-text';txt.textContent='📷 '+ref;listEl.appendChild(txt);
+    }
+  });
+}
+function handleNotePhotoFiles(fileList){
+  var files=Array.prototype.slice.call(fileList||[]);if(!files.length)return;
+  if(!ghReady()){var st0=$('nPhotoStatus');if(st0)st0.textContent='未配置 GitHub';alert('请先点右上角 ⋯ 填写并保存 GitHub 配置');return;}
+  if(files.length>9){files=files.slice(0,9);alert('一次最多上传 9 张，已选择前 9 张，其余请分批上传。');}
+  var refInput=$('nPhotoRef'),statusEl=$('nPhotoStatus');
+  var total=files.length,ok=0,failed=0;
+  uploadingPhotoCount+=total;
+  var chain=Promise.resolve();
+  files.forEach(function(file,i){
+    chain=chain.then(function(){
+      if(statusEl)statusEl.textContent='正在上传 '+(i+1)+'/'+total+'…';
+      return uploadPhotoSingle(file,i+1).then(function(url){
+        var arr=splitPhotoRefs(refInput.value);arr.push(url);refInput.value=arr.join(',');
+        renderNotePhotoPreview();ok++;
+        if(statusEl)statusEl.textContent='已上传 '+ok+'/'+total+' 张';
+      }).catch(function(err){failed++;console.warn('单张上传失败:',err);}).then(function(){return new Promise(function(r){setTimeout(r,150);});});
+    });
+  });
+  chain.then(function(){
+    uploadingPhotoCount=Math.max(0,uploadingPhotoCount-total);
+    if(failed===0){if(statusEl)statusEl.textContent='上传成功，已填入 '+ok+' 张照片';toast('📷 已上传 '+ok+' 张照片',2000);}
+    else{if(statusEl)statusEl.textContent='成功 '+ok+' 张，失败 '+failed+' 张';alert('有 '+failed+' 张上传失败，成功 '+ok+' 张');}
+  });
+}
+function bindNotePhotoEvents(){
+  var tc=$('nTakePhoto'),cg=$('nChoosePhoto'),cam=$('nPhotoCameraFile'),gal=$('nPhotoGalleryFile');
+  if(!tc||!cg||!cam||!gal)return;
+  tc.onclick=function(){cam.click();};
+  cg.onclick=function(){gal.click();};
+  cam.onchange=function(){handleNotePhotoFiles(this.files);this.value='';};
+  gal.onchange=function(){handleNotePhotoFiles(this.files);this.value='';};
+  var refInput=$('nPhotoRef');
+  if(refInput)refInput.oninput=function(){renderNotePhotoPreview();};
+}
 /* 全局搜索 */
 function getGlobalSearchResults(kw){
   kw=kw.trim().toLowerCase();if(!kw)return [];var out=[];
   state.records.forEach(function(r){var hay=[r.content||'',r.note||'',r.photoRef||'',r.team||'',r.shift||''].join(' ').toLowerCase();if(hay.indexOf(kw)>-1)out.push({type:'record',id:r.id,title:r.content||'（无内容）',meta:(r.team||'')+' · '+(r.shift||'')+' · '+statusLabel(r.status)+(r.photoRef?' · 📷':''),updatedAt:r.updatedAt||r.recordTime||0,rec:r});});
-  state.notes.forEach(function(n){var hay=[n.title||'',n.content||'',n.team||''].join(' ').toLowerCase();if(hay.indexOf(kw)>-1)out.push({type:'note',id:n.id,title:n.title||'（无标题）',meta:(n.team?n.team+' · ':'')+'车间常识',updatedAt:n.updatedAt||n.createdAt||0,note:n});});
+  state.notes.forEach(function(n){var hay=[n.title||'',n.content||'',n.team||'',n.photoRef||''].join(' ').toLowerCase();if(hay.indexOf(kw)>-1)out.push({type:'note',id:n.id,title:n.title||'（无标题）',meta:(n.team?n.team+' · ':'')+'车间常识'+((n.photoRef||'').trim()?' · 📷':''),updatedAt:n.updatedAt||n.createdAt||0,note:n});});
   state.rules.forEach(function(rule){var hay=[rule.name||'',rule.team||''].join(' ').toLowerCase();if(hay.indexOf(kw)>-1)out.push({type:'rule',id:rule.id,title:rule.name||'（无名称）',meta:'提醒规则 · '+(rule.team||''),updatedAt:rule.updatedAt||0,rule:rule});});
   var order={record:0,note:1,rule:2};
   out.sort(function(a,b){if(a.type==='record'&&b.type==='record'){var da=a.rec.status==='done'?1:0,db=b.rec.status==='done'?1:0;if(da!==db)return da-db;}if(order[a.type]!==order[b.type])return order[a.type]-order[b.type];return (b.updatedAt||0)-(a.updatedAt||0);});
@@ -1025,12 +1091,38 @@ function renderSummaryView(box){
 }
 
 function renderNotesView(box){
-  var top=document.createElement('div');top.style.cssText='display:flex;gap:8px;margin-bottom:12px';top.innerHTML='<input type="text" id="noteSearch" placeholder="搜索车间常识..." value="'+esc(state.searchText)+'" style="flex:1;padding:11px 12px;border:1px solid #e5ebf5;border-radius:14px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.04);outline:none"><button class="card-op green" id="btnAddNote">＋ 录入常识</button>';box.appendChild(top);
+  var top=document.createElement('div');
+  top.style.cssText='display:flex;gap:8px;margin-bottom:12px';
+  top.innerHTML='<input type="text" id="noteSearch" placeholder="搜索车间常识..." value="'+esc(state.searchText)+'" style="flex:1;padding:11px 12px;border:1px solid #e5ebf5;border-radius:14px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.04);outline:none"><button class="card-op green" id="btnAddNote">＋ 录入常识</button>';
+  box.appendChild(top);
   top.querySelector('input').addEventListener('input',function(){state.searchText=this.value;renderContent();var ni=$('noteSearch');if(ni){ni.focus();ni.setSelectionRange(ni.value.length,ni.value.length);}});
   top.querySelector('#btnAddNote').addEventListener('click',function(){openNoteModal();});
-  var kw=state.searchText.trim().toLowerCase(),arr=state.notes.slice();if(kw)arr=arr.filter(function(n){return (n.title||'').toLowerCase().indexOf(kw)>-1||(n.content||'').toLowerCase().indexOf(kw)>-1||(n.team||'').toLowerCase().indexOf(kw)>-1;});arr.sort(function(a,b){return (b.createdAt||0)-(a.createdAt||0);});
-  var list=document.createElement('div');list.className='notes-list';if(!arr.length){var e=document.createElement('div');e.style.cssText='text-align:center;color:#94a3b8;padding:34px 0;font-size:13px';e.textContent='还没有车间常识，点右上角“录入常识”添加';list.appendChild(e);}
-  arr.forEach(function(n){var d=document.createElement('details');d.className='note-card';d.dataset.noteId=n.id;d.innerHTML='<summary><span class="nt">'+esc(n.title)+'</span>'+(n.team?'<span class="pill shift">'+esc(n.team)+'</span>':'')+'<span style="color:#94a3b8">▾</span></summary><div class="note-body">'+esc(n.content)+'</div><div class="note-ops"><button class="card-op" data-act="edit">编辑</button><button class="card-op red" data-act="del">删除</button></div>';if(state.highlightNoteId===n.id){d.open=true;d.classList.add('highlight');}d.querySelector('[data-act="edit"]').addEventListener('click',function(e){e.preventDefault();e.stopPropagation();openNoteModal(n.id);});d.querySelector('[data-act="del"]').addEventListener('click',function(e){e.preventDefault();e.stopPropagation();if(confirm('删除这条常识？')){deleteNote(n.id);}});list.appendChild(d);});box.appendChild(list);
+  var kw=state.searchText.trim().toLowerCase(),arr=state.notes.slice();
+  if(kw)arr=arr.filter(function(n){return (n.title||'').toLowerCase().indexOf(kw)>-1||(n.content||'').toLowerCase().indexOf(kw)>-1||(n.team||'').toLowerCase().indexOf(kw)>-1||(n.photoRef||'').toLowerCase().indexOf(kw)>-1;});
+  arr.sort(function(a,b){return (b.createdAt||0)-(a.createdAt||0);});
+  var list=document.createElement('div');list.className='notes-list';
+  if(!arr.length){var e=document.createElement('div');e.style.cssText='text-align:center;color:#94a3b8;padding:34px 0;font-size:13px';e.textContent='还没有车间常识，点右上角“录入常识”添加';list.appendChild(e);}
+  arr.forEach(function(n){
+    var d=document.createElement('details');
+    d.className='note-card';d.dataset.noteId=n.id;
+    var hasPhoto=splitPhotoRefs(n.photoRef).length>0;
+    d.innerHTML='<summary><span class="nt">'+esc(n.title)+'</span>'+(n.team?'<span class="pill shift">'+esc(n.team)+'</span>':'')+(hasPhoto?'<span class="pill photo">📷 照片</span>':'')+'<span style="color:#94a3b8">▾</span></summary><div class="note-body">'+esc(n.content)+'</div>';
+    if(hasPhoto){
+      var pb=document.createElement('div');
+      pb.style.cssText='padding:2px 16px 4px';
+      buildCardPhotos(pb,n.photoRef);
+      d.appendChild(pb);
+    }
+    var ops=document.createElement('div');
+    ops.className='note-ops';
+    ops.innerHTML='<button class="card-op" data-act="edit">编辑</button><button class="card-op red" data-act="del">删除</button>';
+    d.appendChild(ops);
+    if(state.highlightNoteId===n.id){d.open=true;d.classList.add('highlight');}
+    ops.querySelector('[data-act="edit"]').addEventListener('click',function(e){e.preventDefault();e.stopPropagation();openNoteModal(n.id);});
+    ops.querySelector('[data-act="del"]').addEventListener('click',function(e){e.preventDefault();e.stopPropagation();if(confirm('删除这条常识？')){deleteNote(n.id);}});
+    list.appendChild(d);
+  });
+  box.appendChild(list);
 }
 
 /* 增删改 */
@@ -1089,8 +1181,8 @@ function saveRuleModal(){
   $('ruleModal').classList.add('hidden');markChanged();renderSidebar();renderContent();
 }
 function deleteRule(){if(!editingRuleId)return;if(!confirm('确定删除此提醒规则？'))return;state.tombstones['rule:'+editingRuleId]=Date.now();state.rules=state.rules.filter(function(r){return r.id!==editingRuleId;});$('ruleModal').classList.add('hidden');markChanged();renderSidebar();renderContent();}
-function openNoteModal(id){editingNoteId=id||null;$('noteModalTitle').textContent=id?'编辑车间常识':'录入车间常识';if(id){var n=state.notes.find(function(x){return x.id===id;});if(!n)return;$('nTitle').value=n.title||'';$('nTeam').value=n.team||'';$('nContent').value=n.content||'';}else{$('nTitle').value='';$('nTeam').value='';$('nContent').value='';}$('noteModal').classList.remove('hidden');}
-function saveNoteModal(){var title=$('nTitle').value.trim();if(!title){alert('请填写标题');return;}var team=$('nTeam').value.trim(),content=$('nContent').value.trim();if(editingNoteId){var n=state.notes.find(function(x){return x.id===editingNoteId;});if(!n)return;n.title=title;n.team=team;n.content=content;n.updatedAt=Date.now();}else{var now=Date.now();state.notes.unshift({id:uid(),title:title,team:team,content:content,createdAt:now,updatedAt:now});}$('noteModal').classList.add('hidden');markChanged();renderContent();}
+function openNoteModal(id){   editingNoteId=id||null;   $('noteModalTitle').textContent=id?'编辑车间常识':'录入车间常识';   if(id){     var n=state.notes.find(function(x){return x.id===id;});     if(!n)return;     $('nTitle').value=n.title||'';     $('nTeam').value=n.team||'';     $('nContent').value=n.content||'';     $('nPhotoRef').value=n.photoRef||'';   }else{     $('nTitle').value='';     $('nTeam').value='';     $('nContent').value='';     $('nPhotoRef').value='';   }   $('nPhotoCameraFile').value='';   $('nPhotoGalleryFile').value='';   $('nPhotoStatus').textContent=splitPhotoRefs($('nPhotoRef').value).length?'已填写照片':'未上传';   bindNotePhotoEvents();   renderNotePhotoPreview();   $('noteModal').classList.remove('hidden'); }
+function saveNoteModal(){   if(uploadingPhotoCount>0){alert('照片还在上传中，请等上传完成再保存');return;}   var title=$('nTitle').value.trim();   if(!title){alert('请填写标题');return;}   var team=$('nTeam').value.trim(),content=$('nContent').value.trim();   var photoRef=splitPhotoRefs($('nPhotoRef').value).join(',');   if(editingNoteId){     var n=state.notes.find(function(x){return x.id===editingNoteId;});     if(!n)return;     n.title=title;n.team=team;n.content=content;n.photoRef=photoRef;n.updatedAt=Date.now();   }else{     var now=Date.now();     state.notes.unshift({id:uid(),title:title,team:team,content:content,photoRef:photoRef,createdAt:now,updatedAt:now});   }   $('noteModal').classList.add('hidden');   markChanged();   renderContent(); }
 function deleteNote(id){state.tombstones['note:'+id]=Date.now();state.notes=state.notes.filter(function(n){return n.id!==id;});markChanged();renderContent();}
 
 /* 提醒 */
