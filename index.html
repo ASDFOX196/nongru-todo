@@ -250,6 +250,10 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
   .alert{max-width:100%}
 }
 @media(min-width:861px){.content{max-width:1020px;margin:0 auto;width:100%;padding:20px 20px 140px}}
+/* 单手悬浮菜单球 */
+#mobileMenuBall{display:none;position:fixed;right:84px;bottom:24px;width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.94);color:#334155;font-size:20px;font-weight:700;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(15,23,42,.18);border:1px solid #dbe6f5;backdrop-filter:blur(8px);z-index:36;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer;transition:transform .15s,box-shadow .15s}
+#mobileMenuBall:active{transform:scale(.94);background:#eef4ff}
+@media(max-width:860px){#mobileMenuBall{display:flex}}
 </style>
 </head>
 <body>
@@ -294,6 +298,7 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
     <button type="button" class="qs-pull" id="quickPullBtn">⬇ 从GitHub拉取</button>
   </div>
   <button class="fab" id="fabAdd">＋</button>
+  <button id="mobileMenuBall" type="button" aria-label="菜单" title="菜单">☰</button>
 </main>
 </div>
 
@@ -1271,6 +1276,66 @@ function init(){
   if(ghReady())setTimeout(function(){cloudPull(true).catch(function(){});},800);
   if(pushReady()){schedulePushSync();pushRequest('/api/status','GET',null,true).then(function(st){setPushStatus('已连接：'+st.subscriptions+' 台设备，后台待提醒 '+st.pendingReminders+' 条。');}).catch(function(e){setPushStatus('推送后台连接失败：'+e.message);});}
 }
+(function setupMobileMenuErgonomics(){
+  var ball=$('mobileMenuBall');
+  if(!ball)return;
+  try{
+    var saved=JSON.parse(localStorage.getItem('nongru_menu_ball_pos')||'null');
+    if(saved&&typeof saved.left==='number'&&typeof saved.top==='number'){
+      var maxX=window.innerWidth-54,maxY=window.innerHeight-54;
+      ball.style.left=Math.max(8,Math.min(saved.left,maxX))+'px';
+      ball.style.top=Math.max(60,Math.min(saved.top,maxY))+'px';
+      ball.style.right='auto';ball.style.bottom='auto';
+    }
+  }catch(e){}
+  var dragging=false,moved=false,startX=0,startY=0,origLeft=0,origTop=0;
+  ball.addEventListener('pointerdown',function(e){
+    if(window.innerWidth>860)return;
+    dragging=true;moved=false;startX=e.clientX;startY=e.clientY;
+    var rect=ball.getBoundingClientRect();origLeft=rect.left;origTop=rect.top;
+    ball.setPointerCapture&&ball.setPointerCapture(e.pointerId);
+  });
+  ball.addEventListener('pointermove',function(e){
+    if(!dragging)return;
+    var dx=e.clientX-startX,dy=e.clientY-startY;
+    if(Math.abs(dx)>6||Math.abs(dy)>6)moved=true;
+    if(moved){
+      var nx=Math.max(8,Math.min(window.innerWidth-ball.offsetWidth-8,origLeft+dx));
+      var ny=Math.max(60,Math.min(window.innerHeight-ball.offsetHeight-16,origTop+dy));
+      ball.style.left=nx+'px';ball.style.top=ny+'px';ball.style.right='auto';ball.style.bottom='auto';
+    }
+  });
+  function endDrag(){
+    if(!dragging)return;dragging=false;
+    if(!moved){openSidebar();return;}
+    var rect=ball.getBoundingClientRect();
+    var snapLeft=(rect.left+rect.width/2)<window.innerWidth/2;
+    var finalLeft=snapLeft?16:((rect.top>window.innerHeight-160)?(window.innerWidth-rect.width-84):(window.innerWidth-rect.width-16));
+    finalLeft=Math.max(8,Math.min(window.innerWidth-rect.width-8,finalLeft));
+    ball.style.left=finalLeft+'px';
+    try{localStorage.setItem('nongru_menu_ball_pos',JSON.stringify({left:finalLeft,top:rect.top}));}catch(err){}
+  }
+  ball.addEventListener('pointerup',endDrag);
+  ball.addEventListener('pointercancel',function(){dragging=false;});
+
+  /* 菜单打开时，从屏幕中间向左滑可关闭；不监听屏幕左右边缘，避免小米全面屏返回桌面 */
+  var sx=0,sy=0,swiping=false;
+  document.addEventListener('touchstart',function(e){
+    if(window.innerWidth>860||!e.touches||!e.touches.length)return;
+    var t=e.touches[0],sb=$('sidebar');
+    if(sb&&sb.classList.contains('open')&&t.clientX>60&&t.clientX<window.innerWidth-60){
+      swiping=true;sx=t.clientX;sy=t.clientY;
+    }else{swiping=false;}
+  },{passive:true});
+  document.addEventListener('touchend',function(e){
+    if(!swiping||!e.changedTouches||!e.changedTouches.length)return;
+    swiping=false;
+    var t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy,sb=$('sidebar');
+    if(sb&&sb.classList.contains('open')&&dx<-50&&Math.abs(dy)<60){
+      closeSidebarOnMobile();
+    }
+  },{passive:true});
+})();
 init();
 })();
 </script>
