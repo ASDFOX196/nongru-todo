@@ -254,6 +254,17 @@ button{border:none;cursor:pointer;background:transparent;color:inherit}
 #mobileMenuBall{display:none;position:fixed;right:84px;bottom:24px;width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.94);color:#334155;font-size:20px;font-weight:700;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(15,23,42,.18);border:1px solid #dbe6f5;backdrop-filter:blur(8px);z-index:36;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer;transition:transform .15s,box-shadow .15s}
 #mobileMenuBall:active{transform:scale(.94);background:#eef4ff}
 @media(max-width:860px){#mobileMenuBall{display:flex}}
+/* 状态筛选栏固定在顶部 */
+.cards-sticky-top{position:sticky;top:-16px;z-index:25;background:rgba(238,242,248,.96);backdrop-filter:blur(8px);padding:16px 0 8px;margin:-16px 0 6px}
+.status-filter-bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.status-filter-pill{display:flex;align-items:center;justify-content:center;gap:3px;padding:8px 2px;border-radius:12px;background:#fff;border:1px solid #e3eaf5;color:#475569;font-size:12px;font-weight:600;box-shadow:0 1px 4px rgba(15,23,42,.04);white-space:nowrap;transition:.15s;min-width:0}
+.status-filter-pill .sf-count{font-size:10.5px;padding:1px 5px;border-radius:999px;background:#f1f5f9;color:#64748b;font-weight:700}
+.status-filter-pill.active.all{background:#e8f0ff;border-color:#bfd7ff;color:#1d4ed8;font-weight:800}
+.status-filter-pill.active.pending{background:#fff7e6;border-color:#fcd58b;color:#b45309;font-weight:800}
+.status-filter-pill.active.doing{background:#eef0ff;border-color:#c7d2fe;color:#4338ca;font-weight:800}
+.status-filter-pill.active.done{background:#e8f9f1;border-color:#a7e8c8;color:#047857;font-weight:800}
+.status-filter-pill.active .sf-count{background:rgba(255,255,255,.75);color:inherit}
+@media(max-width:860px){.cards-sticky-top{top:-12px;padding:12px 0 8px;margin:-12px 0 6px}}
 </style>
 </head>
 <body>
@@ -1007,7 +1018,18 @@ function deleteSelectedFiredRules(){
   renderSidebar();
   renderContent();
 }
-function switchSection(sec){state.activeSection=sec;state.searchText='';var hide=(sec==='车间常识'||sec==='处理情况汇总');$('tabsBar').hidden=hide;$('fabAdd').hidden=hide;$('topTitle').textContent=sec;save();renderSidebar();renderContent();closeSidebarOnMobile();}
+function switchSection(sec){
+  state.activeSection=sec;
+  state.searchText='';
+  var hide=(sec==='车间常识'||sec==='处理情况汇总');
+  $('tabsBar').hidden=hide;
+  $('fabAdd').hidden=hide;
+  $('topTitle').textContent=sec;
+  save();
+  renderSidebar();
+  renderContent();
+  closeSidebarOnMobile();
+}
 function getTeamRecords(team){var arr=state.records.filter(function(r){return r.team===team;});var kw=state.searchText.trim().toLowerCase();if(kw)arr=arr.filter(function(r){return (r.content||'').toLowerCase().indexOf(kw)>-1||(r.note||'').toLowerCase().indexOf(kw)>-1||(r.photoRef||'').toLowerCase().indexOf(kw)>-1;});return arr;}
 function renderContent(){var box=$('content');box.innerHTML='';if(state.activeSection==='车间常识'){renderNotesView(box);return;}if(state.activeSection==='处理情况汇总'){renderSummaryView(box);return;}var arr=getTeamRecords(state.activeSection);if(state.activeTab==='cards')renderCardsView(box,arr);else if(state.activeTab==='calendar')renderCalendarView(box,arr);else renderBoardView(box,arr);}
 function isOverdue(rec){if(rec.status==='done')return false;var now=Date.now();if(rec.dueAt&&now>rec.dueAt)return true;var rs=state.rules.filter(function(r){return r.team===rec.team&&r.enabled&&r.type==='overdue';});for(var i=0;i<rs.length;i++){var base=rec.recordTime||rec.createdAt||now;if(now-base>(rs[i].overHours||4)*3600000)return true;}return false;}
@@ -1038,9 +1060,62 @@ function renderCardsView(box,arr){
   pending.sort(function(a,b){var oa=isOverdue(a)?0:1,ob=isOverdue(b)?0:1;if(oa!==ob)return oa-ob;return (b.recordTime||0)-(a.recordTime||0);});
   doing.sort(function(a,b){var oa=isOverdue(a)?0:1,ob=isOverdue(b)?0:1;if(oa!==ob)return oa-ob;return (b.recordTime||0)-(a.recordTime||0);});
   done.sort(function(a,b){return (b.doneAt||b.recordTime||0)-(a.doneAt||a.recordTime||0);});
-  var sw=document.createElement('div');sw.style.marginBottom='10px';sw.innerHTML='<input type="text" id="contentSearch" placeholder="搜索 '+esc(state.activeSection)+' 记录..." value="'+esc(state.searchText)+'" style="width:100%;padding:11px 12px;border:1px solid #e5ebf5;border-radius:14px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.04);outline:none">';box.appendChild(sw);
-  sw.querySelector('input').addEventListener('input',function(){state.searchText=this.value;renderContent();var ni=$('contentSearch');if(ni){ni.focus();ni.setSelectionRange(ni.value.length,ni.value.length);}});
-  box.appendChild(buildGroup('pending','待处理',pending));box.appendChild(buildGroup('doing','进行中',doing));box.appendChild(buildGroup('done','已处理',done));
+
+  if(!state.teamStatusFilter)state.teamStatusFilter={};
+  var teamKey=state.activeSection;
+  var curFilter=state.teamStatusFilter[teamKey]||'all';
+  if(['pending','doing','done','all'].indexOf(curFilter)===-1)curFilter='all';
+
+  var sticky=document.createElement('div');
+  sticky.className='cards-sticky-top';
+
+  var sw=document.createElement('div');
+  sw.style.marginBottom='8px';
+  sw.innerHTML='<input type="text" id="contentSearch" placeholder="搜索 '+esc(state.activeSection)+' 记录..." value="'+esc(state.searchText)+'" style="width:100%;padding:11px 12px;border:1px solid #e5ebf5;border-radius:14px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.04);outline:none">';
+  sticky.appendChild(sw);
+
+  var filterBar=document.createElement('div');
+  filterBar.className='status-filter-bar';
+  var tabs=[
+    {key:'all',name:'全部',count:arr.length,cls:'all'},
+    {key:'pending',name:'待处理',count:pending.length,cls:'pending'},
+    {key:'doing',name:'进行中',count:doing.length,cls:'doing'},
+    {key:'done',name:'已处理',count:done.length,cls:'done'}
+  ];
+  tabs.forEach(function(t){
+    var btn=document.createElement('button');
+    btn.type='button';
+    btn.className='status-filter-pill '+t.cls+(curFilter===t.key?' active':'');
+    btn.innerHTML='<span class="sf-name">'+t.name+'</span><span class="sf-count">'+t.count+'</span>';
+    btn.addEventListener('click',function(){
+      state.teamStatusFilter[teamKey]=t.key;
+      if(t.key!=='all')state.collapsed[t.key]=false;
+      renderContent();
+      var c=$('content');if(c)c.scrollTop=0;
+    });
+    filterBar.appendChild(btn);
+  });
+  sticky.appendChild(filterBar);
+  box.appendChild(sticky);
+
+  sw.querySelector('input').addEventListener('input',function(){
+    state.searchText=this.value;
+    renderContent();
+    var ni=$('contentSearch');
+    if(ni){ni.focus();ni.setSelectionRange(ni.value.length,ni.value.length);}
+  });
+
+  if(curFilter==='pending'){
+    box.appendChild(buildGroup('pending','待处理',pending));
+  }else if(curFilter==='doing'){
+    box.appendChild(buildGroup('doing','进行中',doing));
+  }else if(curFilter==='done'){
+    box.appendChild(buildGroup('done','已处理',done));
+  }else{
+    box.appendChild(buildGroup('pending','待处理',pending));
+    box.appendChild(buildGroup('doing','进行中',doing));
+    box.appendChild(buildGroup('done','已处理',done));
+  }
 }
 function buildGroup(type,title,list){
   var wrap=document.createElement('div'),head=document.createElement('div');head.className='group-head '+type;
